@@ -9,7 +9,100 @@ library(shinyWidgets)
 library(DT)
 library(rvest)
 library(openxlsx)
-list_modelsx <- ollamar::list_models()
+## ---- WuKong shared LLM layer (cloud + local), v1.5.1 ----
+list_modelsx <- list(tryCatch(ollamar::list_models()[[1]],
+                              error = function(e) c("qwen3.8:27b", "gemma3:27b")))
+local({
+  ## Working-copy paths come first: when WuKong is also installed as a package,
+  ## system.file() would otherwise shadow these files with an older copy.
+  cand <- c(
+    file.path("..", "_shared", "wk_llm_cloud.R"),
+    file.path("..", "..", "home", "www", "_shared", "wk_llm_cloud.R"),
+    file.path("..", "..", "inst", "home", "www", "_shared", "wk_llm_cloud.R"),
+    system.file("home/www/_shared/wk_llm_cloud.R", package = "WuKong")
+  )
+  cand <- cand[nzchar(cand) & file.exists(cand)]
+  if (!length(cand)) stop("Cannot locate wk_llm_cloud.R (WuKong shared LLM layer).")
+  sys.source(cand[1], envir = globalenv())
+})
+## Fetch the linked page and report a structured outcome, so that an
+## unreachable link can be reported to the user instead of being sent to
+## the model as if it were page content.
+## Returns list(ok = TRUE/FALSE, reason = character, text = character).
+wk_fetch_webpage <- function(url) {
+  url <- trimws(url %||% "")
+  if (!nzchar(url)) {
+    return(list(ok = FALSE, reason = "No link was provided.", text = ""))
+  }
+  if (!grepl("^https?://", url, ignore.case = TRUE)) {
+    return(list(ok = FALSE,
+                reason = "The link does not look like a web address. It must start with http:// or https://.",
+                text = ""))
+  }
+
+  response <- tryCatch(GET(url, timeout(30)), error = function(e) e)
+  if (inherits(response, "error")) {
+    return(list(ok = FALSE,
+                reason = paste0("The link could not be reached: ", conditionMessage(response)),
+                text = ""))
+  }
+
+  code <- status_code(response)
+  if (code != 200) {
+    return(list(ok = FALSE,
+                reason = paste0("The server returned HTTP status ", code, "."),
+                text = ""))
+  }
+
+  page <- tryCatch(read_html(content(response, "text", encoding = "UTF-8")),
+                   error = function(e) e)
+  if (inherits(page, "error")) {
+    return(list(ok = FALSE,
+                reason = paste0("The page was reached but could not be parsed: ",
+                                conditionMessage(page)),
+                text = ""))
+  }
+
+  text_content <- tryCatch(
+    page %>% html_elements("p") %>% html_text() %>% paste(collapse = "\n"),
+    error = function(e) ""
+  )
+  text_content <- trimws(text_content)
+  if (nchar(text_content) < 20) {
+    return(list(ok = FALSE,
+                reason = paste0("The page was reached but no readable paragraph text was found. ",
+                                "It is probably rendered by JavaScript, or it is behind a login wall."),
+                text = ""))
+  }
+
+  list(ok = TRUE, reason = "", text = text_content)
+}
+
+wk_show_webpage_error <- function(url, reason) {
+  showModal(modalDialog(
+    title = div(
+      style = "color:#B55245;font-weight:700;",
+      icon("triangle-exclamation"),
+      " Unable to access the link"
+    ),
+    div(
+      style = "font-size:15px;line-height:1.8;",
+      tags$p(tags$b("Link: "),
+             tags$span(style = "word-break:break-all;",
+                       if (nzchar(url)) url else "(empty)")),
+      tags$p(tags$b("Reason: "), reason),
+      tags$p(
+        style = "color:#6B7280;",
+        paste("Please check that the link is spelled correctly and opens in a normal browser,",
+              "that the page is public rather than behind a login,",
+              "and that this computer can reach it. Then click Send again.")
+      )
+    ),
+    easyClose = TRUE,
+    footer = modalButton("Close")
+  ))
+}
+
 # Define UI
 ui <- fluidPage(
   style = "min-width:1400px;",
@@ -22,6 +115,7 @@ ui <- fluidPage(
   # Custom CSS for refined layout and styling
   tags$head(
     tags$link(rel="stylesheet", type="text/css",href="busystyle.css"),
+        tags$link(rel="stylesheet", type="text/css", href="mainstyle.css"),
     tags$script(type="text/javascript", src = "busy.js"),
     tags$style(type="text/css", "
                            #loadmessage {
@@ -56,15 +150,22 @@ ui <- fluidPage(
         box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
       }
       .input-container {
-      position: fixed;
-      bottom: 0;
-      left: 0;
+      position: relative;
       width: 100%;
       background-color: #f9f9f9;
-      border-top: 1px solid #ddd;
-      padding: 10px;
-      box-shadow: 0 -2px 5px rgba(0, 0, 0, 0.1);
+      border: 1px solid #dfe6e9;
+      border-radius: 8px;
+      padding: 20px;
+      margin-bottom: 20px;
+      box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
     }
+      /* The model dropdown sits near the bottom of the page: always open it
+         upwards so that every option stays visible and clickable. */
+      .input-container .selectize-dropdown {
+        top: auto !important;
+        bottom: 100% !important;
+        margin: 0 0 4px 0;
+      }
       .section-header {
         font-size: 20px;
         font-weight: bold;
@@ -107,7 +208,7 @@ ui <- fluidPage(
         margin-bottom: 15px;
       }
       .chat-container, .result-container {
-        max-height: 400px;
+        max-height: 480px;
         overflow-y: auto;
         padding: 15px;
         border: 1px solid #dfe6e9;
@@ -193,7 +294,7 @@ ui <- fluidPage(
              ),
              conditionalPanel(
                condition = "input.loaddatatype == 2",
-               textInput("examweblink", "Example Webpage Link:", value = "https://www.geeksforgeeks.org/r-programming-language-introduction", width = "100%")
+               textInput("examweblink", "Example Webpage Link:", value = "https://www.nautilus.bio/blog/what-is-proteomics/", width = "100%")
              )
            )
     ),
@@ -210,24 +311,25 @@ ui <- fluidPage(
            div(
              class = "input-container",
              div(class = "section-header", "3. Interaction"),
-             #selectInput("llmmodel", "Choose a Model:", choices = list_modelsx[[1]]),
+             textAreaInput("user_input", NULL, value = "", width = "100%", height = "140px",
+                           placeholder = "Type your message here..."),
+             tags$hr(style = "border-color: grey90; margin-top: 8px; margin-bottom: 8px;"),
              div(
-               style = "display: flex; align-items: center;",
-               tags$label("Choose a Model:", style = "margin-right: 10px;margin-top: -10px;"),
-               selectInput("llmmodel", NULL, choices = list_modelsx[[1]], width = "280px"),
-               actionButton("example_link", "Prompt example",
-                            style = "color: white; background-color: grey;margin-left: 20px;margin-top: -15px;")
-             ),
-             div(
-               style = "display: flex; align-items: center; justify-content: space-between;",
-               # Text area on the left
-               textAreaInput("user_input", NULL, value = "", width = "92%", height = "120px",
-                             placeholder = "Type your message here..."),
-               # Buttons on the right
+               style = "display: flex; align-items: flex-start; gap: 12px;",
                div(
-                 style = "display: flex; flex-direction: column; align-items: flex-start;",
-                 actionButton("send", "Send", class = "btn-primary", style = "margin-bottom: 10px;"),
-                 #actionButton("clear", "Clear", class = "btn-danger")
+                 style = "flex: 1 1 auto; min-width: 0;",
+                 tags$label("LLM Backend Settings:",
+                            style = "display: block; margin: 0 0 4px 0; padding: 0; font-weight: bold; color: #1F4E5F;"),
+                 wk_llm_backend_ui()
+               ),
+               div(
+                 style = "flex: 0 0 178px; display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0;",
+                 actionButton("send", "Send",
+                              style = "width: 100%; margin: 0; color: #FFFFFF; background-color: #18566A; border-color: #18566A; font-weight: bold;"),
+                 actionButton("example_link", "Prompt example",
+                              style = "width: 100%; margin: 0; color: #333333; background-color: #EAEAEA; border-color: #CCCCCC;"),
+                 actionButton("wkmod_test_ai_connection", "Test AI Connection",
+                              style = "width: 100%; margin: 0; color: #14505F; background-color: #E1EFF7; border-color: #B7D8E6;")
                )
              )
            )
@@ -271,7 +373,7 @@ server <- function(input, output, session) {
     }
     dataread
   })
-  
+
   observeEvent(input$mcsbtn_datainputview, {
     showModal(modalDialog(
       title = "Uploaded data",
@@ -290,50 +392,46 @@ server <- function(input, output, session) {
   })
   ######
   chat_history <- reactiveVal(list())
-  code_result <- reactiveVal(NULL)
   typetimes<-1
   ######
-  webpageout<-reactive({
-    if(input$loaddatatype==1){
-      url <- input$weblink
-    }else{
-      url <- input$examweblink
-    }
-    urlx<<-url
-    response <- GET(url)
-    if (status_code(response) == 200) {
-      user_inputx1<-"Webpage fetched successfully! The extracted contents are shown as below:\n\n"
-      webpage <- read_html(content(response, "text"))
-      text_content <- webpage %>%
-        html_elements("p") %>%
-        html_text()
-      user_inputx<<-paste0(input$user_input,"\n\n",user_inputx1,paste0(text_content,collapse = "\n"))
-      user_message <- user_inputx
-    } else {
-      user_message <-paste("Failed to fetch webpage. Status code:", status_code(response))
-    }
-    user_message
-  })
   observeEvent(input$example_clicked, {
-    #I want to process DivergingBar using an example data in R and and visualize individual scores using ggplot2, please put the whole R codes together
-    #updateTextInput(session, "user_input", value = "The input data is named DivergingBardata, in which rows are proteins and columns are samples, the first four columns are Group A and the last four columns are Group B. I want to process DivergingBar in R to visualize individual scores and put all codes together.")
-    updateTextInput(session, "user_input", value = "Please extract all contents in this webpage and summary the keypoints of the contents.")# Refer to inner codes. and point shapes are circle
+    updateTextInput(session, "user_input", value = "Summarise the content of the web page in the link in five bullet points. Refer to inner codes.")
   })
-  
+
+  ## ignoreInit: do not fetch / call the model before the user clicks Send.
   observeEvent(input$send, {
-    if(typetimes==1){
-      user_message<<-webpageout()
-      typetimes<<-typetimes+1
-    }else{
-      user_message<-input$user_input
+    if (typetimes == 1) {
+      url <- if (identical(as.character(input$loaddatatype), "1")) {
+        input$weblink
+      } else {
+        input$examweblink
+      }
+      url <- trimws(url %||% "")
+
+      fetched <- wk_fetch_webpage(url)
+      if (!isTRUE(fetched$ok)) {
+        wk_show_webpage_error(url, fetched$reason)
+        return()
+      }
+
+      user_message <- paste0(
+        input$user_input,
+        "\n\nWebpage fetched successfully! The extracted contents are shown as below:\n\n",
+        fetched$text
+      )
+      user_message <<- user_message
+      typetimes <<- typetimes + 1
+    } else {
+      user_message <- input$user_input
     }
     #user_message <- input$user_input
     chat_history(c(chat_history(), list(list(role = "user", content = user_message))))
     messagesx <<- chat_history()
-    llmmodelx<<-input$llmmodel
-    response_message <- chat(llmmodelx, messagesx, output = "text",#llama3 llama3.1:405b llama3:70b gemma2:27b
-                             keep_alive = "30m",temperature = 0.2, num_predict = 2048,
-                             stream=TRUE)
+    llmmodelx <<- wk_selected_model(input)
+    response_message <- tryCatch(
+      wk_call_llm(input = input, messages = messagesx, temperature = 0.1, num_predict = 8048),
+      error = function(e) paste0("LLM call failed: ", conditionMessage(e))
+    )
     chat_history(c(chat_history(), list(list(role = "assistant", content = response_message))))
     # Convert Markdown to HTML
     convert_to_html <- function(text){
@@ -343,106 +441,61 @@ server <- function(input, output, session) {
     new_chat <- lapply(chat_history(),function(x){
       if (x$role == "user"){
         paste0(
-          '<div class="user"><div class="message"><strong>User:</strong> ', 
-          convert_to_html(gsub(" Plaese just copy below codes to give me the R codes and no interpretation:\n\n.*","",x$content)), 
+          '<div class="user"><div class="message"><strong>User:</strong> ',
+          convert_to_html(wk_strip_reference(x$content)),
           '</div></div>'
         )
       }else{
         paste0('<div class="assistant"><div class="message"><strong>Assistant:</strong> ', convert_to_html(x$content), '</div></div>')
       }
     })
-    
+
     updateTextInput(session, "user_input", value = "")
     output$chat_output <- renderUI({
       HTML(paste(new_chat, collapse = "\n"))
     })
-    # Check for R code and execute
-    response_messagex <<- response_message
-    if (grepl("```R|```r", response_messagex) | grepl("```", response_messagex)) {
-      #r_code <- sub(".*```R|.*\n\n```", "", response_messagex[length(response_messagex)])
-      #r_code <- sub("```\n\n.*|```.*", "", r_code)
-      matches1 <- regexpr("```(R|r)(.*?)```", response_messagex)
-      extracted <- regmatches(response_messagex, matches1)
-      r_code <- gsub("```","",gsub("^```(R|r)", "", extracted))
-      r_code <- trimws(r_code)
-      result <- tryCatch({
-        eval(parse(text = r_code))
-      }, error = function(e) {
-        paste("Error in code:", e$message)
-      })
-      code_result(result)
-    } else {
-      code_result(NULL)
-    }
-    
-    output$code_output <- renderUI({
-      code_resultx<<-code_result()
-      #if (!is.null(code_result())) {
-      #  if (is.ggplot(code_result())) {
-      #    plotOutput("plot_result")
-      #  } else {
-      #    HTML(paste("<pre>", code_result(), "</pre>"))
-      #  }
-      #} else {
-      #  HTML("")
-      #}
-      if(is.ggplot(code_result())){
-        plotOutput("plot_result")
-      }else if((is.data.frame(code_result())|is.matrix(code_result()))){
-        dataTableOutput("data_result")
-      }else{
-        HTML(paste("<pre>", code_result(), "</pre>"))
-      }
+  }, ignoreInit = TRUE)
+    observeEvent(input$wkmod_test_ai_connection, {
+      showModal(
+        modalDialog(
+          title = div(
+            style = "color:#1F4E5F;font-weight:700;",
+            icon("spinner"),
+            " Testing AI Connection..."
+          ),
+          div(
+            style = "font-size:15px;line-height:1.8;",
+            tags$p("WuKong is testing the selected AI backend and model with its default maximum context setting.")
+          ),
+          footer = NULL,
+          easyClose = FALSE
+        )
+      )
+      res <- wk_test_connection(input)
+      removeModal()
+      wk_show_test_modal(res)
     })
-    
-    output$plot_result <- renderPlot({
-      if (!is.null(code_result()) && is.ggplot(code_result())) {
-        code_result()
-      }
-    })
-    plot_resultout<-reactive({
-      if (!is.null(code_result()) && is.ggplot(code_result())) {
-        code_result()
-      }
-    })
-    output$data_result<-renderDataTable({
-      if (!is.null(code_result()) && (is.data.frame(code_result())|is.matrix(code_result()))) {
-        code_result()
-      }
-    })
-    data_resultout<-reactive({
-      if (!is.null(code_result()) && (is.data.frame(code_result())|is.matrix(code_result()))) {
-        code_result()
-      }
-    })
-    output$DivergingBarllmplotdl<-downloadHandler(
-      filename = function(){
-        if(is.ggplot(code_result())){
-          paste("Adjusted.by.LLM_Bar.plot",usertimenum,".pdf",sep="")
-        }else{
-          paste("Adjusted.by.LLM_Bar.table",usertimenum,".csv",sep="")
+
+    ## Free GPU memory when the user switches to another local model.
+    wk_prev_llm <- reactiveVal(NULL)
+    observeEvent(
+      list(input$wkmod_llm_backend, input$llmmodel,
+           input$wkmod_ollama_model_mode, input$wkmod_ollama_custom_model),
+      {
+        cur_backend <- wk_backend(input)
+        cur_model <- tryCatch(wk_selected_model(input), error = function(e) NULL)
+        prev <- wk_prev_llm()
+        if (!is.null(prev) && identical(prev$backend, "ollama") &&
+            !identical(prev$model, cur_model)) {
+          wk_unload_ollama(prev$model)
         }
-      },
-      content = function(file){
-        if(is.ggplot(code_result())){
-          pdf(file, width = 10,height = 10)
-          print(plot_resultout())
-          dev.off()
-        }else{
-          write.csv(data_resultout(),file)
-        }
+        wk_prev_llm(list(backend = cur_backend, model = cur_model))
       }
     )
-    
-  })
-  
+
   observeEvent(input$clear, {
     chat_history(list())
-    code_result(NULL)
     output$chat_output <- renderUI({
-      HTML("")
-    })
-    output$code_output <- renderUI({
       HTML("")
     })
   })

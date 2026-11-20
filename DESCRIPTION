@@ -1,7 +1,7 @@
 Package: WuKong
 Type: Package
 Title: WuKong: An LLM-Enhanced Framework for Advanced Proteomics Data Analysis and Discovery
-Version: 1.3.9
+Version: 1.5.1
 Author: Shisheng Wang
 Maintainer: Shisheng Wang <wssdandan2009@outlook.com>
 Description: WuKong: An LLM-Enhanced Framework for Advanced Proteomics Data Analysis and Discovery.
@@ -25,7 +25,9 @@ Imports:
   limma,
   samr,
   patchwork,
-  survcomp
-License: Commercial use is not permitted.
+  survcomp,
+  httr2,
+  zip
+License: MIT license.
 Encoding: UTF-8
 LazyData: true

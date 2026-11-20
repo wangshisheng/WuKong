@@ -84,7 +84,7 @@ ui <- dashboardPage(
   "))
     ),
     div(class = "busy",
-        h2(strong("Wukong is calculating, please wait...")),
+        h2(strong("WuKong is calculating, please wait...")),
         img(src="rmd_loader.gif")
     ),
     tabItems(
@@ -744,7 +744,7 @@ ggcorrplot(mcorr$r,method = "square",type = "full",hc.order = TRUE,tl.cex = 2,tl
   xlab("")+ylab("")+
   theme_bw()
       '
-      user_message <- paste0(input$user_input," Plaese just copy below codes to give me the R codes and no interpretation:","\n",typetext1)
+      user_message <- paste0(input$user_input," Please just copy below codes to give me the R codes and no interpretation:","\n",typetext1)
     }else{
       user_message <- input$user_input
     }
@@ -766,7 +766,7 @@ ggcorrplot(mcorr$r,method = "square",type = "full",hc.order = TRUE,tl.cex = 2,tl
       if (x$role == "user"){
         paste0(
           '<div class="user"><div class="message"><strong>User:</strong> ', 
-          convert_to_html(gsub(" Plaese just copy below codes to give me the R codes and no interpretation:\n\n.*","",x$content)), 
+          convert_to_html(gsub(" Please just copy below codes to give me the R codes and no interpretation:\n\n.*","",x$content)), 
           '</div></div>'
         )
       }else{

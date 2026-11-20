@@ -11,7 +11,22 @@ library(DT)
 library(esquisse)
 library(ggsci)
 library(openxlsx)
-list_modelsx <- ollamar::list_models()
+## ---- WuKong shared LLM layer (cloud + local), v1.5.1 ----
+list_modelsx <- list(tryCatch(ollamar::list_models()[[1]],
+                              error = function(e) c("qwen3.8:27b", "gemma3:27b")))
+local({
+  ## Working-copy paths come first: when WuKong is also installed as a package,
+  ## system.file() would otherwise shadow these files with an older copy.
+  cand <- c(
+    file.path("..", "_shared", "wk_llm_cloud.R"),
+    file.path("..", "..", "home", "www", "_shared", "wk_llm_cloud.R"),
+    file.path("..", "..", "inst", "home", "www", "_shared", "wk_llm_cloud.R"),
+    system.file("home/www/_shared/wk_llm_cloud.R", package = "WuKong")
+  )
+  cand <- cand[nzchar(cand) & file.exists(cand)]
+  if (!length(cand)) stop("Cannot locate wk_llm_cloud.R (WuKong shared LLM layer).")
+  sys.source(cand[1], envir = globalenv())
+})
 ###########
 ######ui.R
 ###########
@@ -70,7 +85,7 @@ ui <- dashboardPage(
 #user_input {
             border-color: #6495ED; /* Change this to your desired border color */
 }
-          
+
   "))),
       tags$script(HTML("
     $(document).on('shiny:connected', function() {
@@ -90,7 +105,7 @@ ui <- dashboardPage(
   "))
     ),
     div(class = "busy",
-        h2(strong("Wukong is calculating, please wait...")),
+        h2(strong("WuKong is calculating, please wait...")),
         img(src="rmd_loader.gif")
     ),
     tabItems(
@@ -182,7 +197,7 @@ ui <- dashboardPage(
               #    "aaas"=pal_aaas("default")(10),
               #    "nejm"=pal_nejm("default")(8),
               #    "pal"=scales::brewer_pal(palette = "Paired")(8)
-              #  ), 
+              #  ),
               #  selected=c("#3C5488FF","#DC0000FF"),
               #  plainColor = T,
               #  multiple = TRUE
@@ -245,14 +260,24 @@ ui <- dashboardPage(
                                 placeholder = "Enter your message here...")
               )
             ),
+            tags$hr(style = "border-color: grey90; margin-top: 8px; margin-bottom: 8px;"),
             div(
-              selectInput("llmmodel", "Choose a local LLM:", choices = list_modelsx[[1]],width="40%"),
-              actionButton("example_link1", "Prompt example 1",
-                           style = "color: white; background-color: grey;margin-left: 5px;margin-top: 0px;"),
-              actionButton("example_link2", "Prompt example 2",
-                           style = "color: white; background-color: grey;margin-left: 5px;margin-top: 0px;"),
-              actionButton("send", "Send", class = "btn-primary",
-                           style="color: white;font-weight: bold;margin-top:0px;margin-left:35%;width:100px;")
+              style = "display: flex; align-items: flex-start; gap: 12px;",
+              div(
+                style = "flex: 1 1 auto; min-width: 0;",
+                tags$label("LLM Backend Settings:",
+                           style = "display: block; margin: 0 0 4px 0; padding: 0; font-weight: bold; color: #1F4E5F;"),
+                wk_llm_backend_ui()
+              ),
+              div(
+                style = "flex: 0 0 178px; display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0;",
+                actionButton("send", "Send",
+                             style = "width: 100%; margin: 0; color: #FFFFFF; background-color: #18566A; border-color: #18566A; font-weight: bold;"),
+                actionButton("example_link1", "Prompt example",
+                             style = "width: 100%; margin: 0; color: #333333; background-color: #EAEAEA; border-color: #CCCCCC;"),
+                actionButton("wkmod_test_ai_connection", "Test AI Connection",
+                             style = "width: 100%; margin: 0; color: #14505F; background-color: #E1EFF7; border-color: #B7D8E6;")
+              )
             )
           )
         ),
@@ -266,23 +291,21 @@ ui <- dashboardPage(
             solidHeader = TRUE,
             collapsible = FALSE,
             fluidRow(
-              column(2, downloadButton("goenrichllmplotdl", "Download")),
+              column(4, downloadButton("wkmod_download_all", "Download all results")),
               column(
-                5,
-                div(style = "display: flex; align-items:left;padding:0px;margin-left: 50px;margin-top: 0px;margin-bottom: 0px;",
-                    span(h5("Height:"), style = "margin-top: 0px;margin-bottom: 0px;"),
-                    numericInput("heightx2", NULL, 900)
-                )
+                4,
+                div(style = "display: flex; align-items: center; gap: 6px;",
+                    span(h5("Height:")), numericInput("heightx2", NULL, 700))
               ),
               column(
-                5,
-                div(style = "display: flex; align-items: left;padding:0px;margin-left: 20px;margin-right: 40px;margin-top: 0px;margin-bottom: 0px;",
-                    span(h5("Width:"), style = "margin-top: 0px;margin-bottom: 0px;"),
-                    numericInput("widthx2", NULL, 700)
-                )
+                4,
+                div(style = "display: flex; align-items: center; gap: 6px;",
+                    span(h5("Width:")), numericInput("widthx2", NULL, 700))
               )
             ),
-            div(style = "overflow-x: auto;overflow-y: auto;height: 600px;", uiOutput("code_output"))
+            div(style = "overflow-x: auto; overflow-y: auto;", uiOutput("code_output")),
+            div(style = "margin-top: 6px;", uiOutput("wkmod_plot_ui")),
+            div(style = "margin-top: 6px;", uiOutput("wkmod_table_ui"))
           )
         )
       )
@@ -409,8 +432,8 @@ server <- function(input, output, session) {
       output$ClusterCorNetplot<-renderPlot({
         allRes.df1<<-goenrichdefaulttableout()$datareadx
         if(length(grep("^No data",allRes.df1[[1]][1]))>0){
-          ggplot() + 
-            annotate("text", x = 4, y = 25, size=6,col="red", label = 'No uploaded data and No plot here.\n Please upload data or click the example data.') + 
+          ggplot() +
+            annotate("text", x = 4, y = 25, size=6,col="red", label = 'No uploaded data and No plot here.\n Please upload data or click the example data.') +
             theme_void()
         }else{
           library(ggplot2)
@@ -437,8 +460,8 @@ server <- function(input, output, session) {
       ClusterCorNetplotout<-reactive({
         allRes.df1<<-goenrichdefaulttableout()$datareadx
         if(length(grep("^No data",allRes.df1[[1]][1]))>0){
-          ggplot() + 
-            annotate("text", x = 4, y = 25, size=6,col="red", label = 'No uploaded data and No plot here.\n Please upload data or click the example data.') + 
+          ggplot() +
+            annotate("text", x = 4, y = 25, size=6,col="red", label = 'No uploaded data and No plot here.\n Please upload data or click the example data.') +
             theme_void()
         }else{
           library(ggplot2)
@@ -475,10 +498,10 @@ server <- function(input, output, session) {
   ##
   chat_history <- reactiveVal(list())
   code_result <- reactiveVal(NULL)
+  wk_state <- reactiveVal(list())
   typetimes<-1
   observeEvent(input$example_clicked1, {
-    #I am studying lung cancer, please based on the result table obtained from above R codes, give me the most relevant go functions and 5 proteins
-    updateTextInput(session, "user_input", value = "Text: Now, I am studying lung cancer and care about inflammation, please provide me 3 most relative GO IDs, descriptions and relative protein uniprot ids based on the enrichment results.")
+    updateTextInput(session, "user_input", value = "Run GSEA against GO gene sets from mouse using the log2FC column as the ranking metric, and return the table with NES, p value and adjusted p value together with the enrichment plots. Refer to inner codes.")
   })
   observeEvent(input$example_clicked2, {
     #I want to process goenrich using an example data in R and and visualize individual scores using ggplot2, please put the whole R codes together
@@ -494,32 +517,57 @@ server <- function(input, output, session) {
   observeEvent(input$send, {
     #req(input$user_input)
     user_inputx<-input$user_input
-    if(length(grep("^Text:?",user_inputx,ignore.case = T))>0){
-      #goenrichdata<<-goenrichplotdataout()
-      allRes.df<<-goenrichdefaulttableout()$datareadx
-      allRes.dfx<-allRes.df[allRes.df$p.adjust<=0.25,]
-      #allRes.dfx1<-paste0(allRes.dfx$GOIDs,": ",allRes.dfx$Description,", ",
-      #                    allRes.dfx$Ontology,", ",allRes.dfx$IDs,collapse = "; ")
-      allRes.dfx1<-paste0(allRes.dfx$ID,": ",allRes.dfx$Description,", ",
-                          allRes.dfx$ONTOLOGY,", ",allRes.dfx$NES,", ",allRes.dfx$core_enrichment,collapse = "; ")
-      user_message<-paste0("Please learn below contents as I tell you. Below are GO contents (GO id, GO description, GO category, normalized enrichment score (NES), protein uniprot ids), every GO content is pasted with a semicolon: ",allRes.dfx1,". ",input$user_input)
-    }else if(length(grep("^Plot:?|Refer to inner codes(\\.)?|=>",user_inputx,ignore.case = T))>0){
+    pronamevec<-goenrichplotdataout()[[2]]
+    names(pronamevec)<-goenrichplotdataout()[[1]]
+    pronamevec<<-sort(pronamevec,decreasing = TRUE)
+    idselect<<-input$gseaGOwuzhong
+    gseaGOidtypex<<-input$gseaGOidtype
+    #if(length(grep("^Text:?",user_inputx,ignore.case = T))>0){
+    #  #goenrichdata<<-goenrichplotdataout()
+    #  allRes.df<<-goenrichdefaulttableout()$datareadx
+    #  allRes.dfx<-allRes.df[allRes.df$p.adjust<=0.25,]
+    #  #allRes.dfx1<-paste0(allRes.dfx$GOIDs,": ",allRes.dfx$Description,", ",
+    #  #                    allRes.dfx$Ontology,", ",allRes.dfx$IDs,collapse = "; ")
+    #  allRes.dfx1<-paste0(allRes.dfx$ID,": ",allRes.dfx$Description,", ",
+    #                      allRes.dfx$ONTOLOGY,", ",allRes.dfx$NES,", ",allRes.dfx$core_enrichment,collapse = "; ")
+    #  user_message<-paste0("Please learn below contents as I tell you. Below are GO contents (GO id, GO description, GO category, normalized enrichment score (NES), protein uniprot ids), every GO content is pasted with a semicolon: ",allRes.dfx1,". ",input$user_input)
+    #}else
+    if(length(grep("Refer to inner codes(\\.)?|=>",user_inputx,ignore.case = T))>0){
       gseagoresult<<-goenrichdefaulttableout()$gseagores
       typetext1<-'
-        library(enrichplot)
-        gseaplot2(gseagoresult,geneSetID=c(1,5),color = "green",subplots = 1:3,ES_geom = "line",pvalue_table=F)
+library(clusterProfiler)
+library(dplyr)
+library(tidyr)
+library(enrichplot)
+if(idselect=="Mouse"){
+  wuzhongx<-"org.Mm.eg.db"
+}else if(idselect=="Human"){
+  wuzhongx<-"org.Hs.eg.db"
+}else{
+  wuzhongx<-"org.Rn.eg.db"
+}
+gseagores<<-gseGO(pronamevec,ont="ALL",OrgDb=wuzhongx,keyType=gseaGOidtypex,
+                  minGSSize=3,maxGSSize=500,pvalueCutoff=1)
+gseagoresdf1<-gseagores@result
+datareadx<-gseagoresdf1[,c(2,1,3:8,10,12)]
+rownames(datareadx)<-1:nrow(datareadx)
+datareadx
+#GSEA plot
+gsea.plot<-gseaplot2(gseagores,geneSetID=c(1,5),color = "green",subplots = 1:3,ES_geom = "line",pvalue_table=F)
+list(gsea.plot=gsea.plot,gsea.table=datareadx)
         '
-      user_message <- paste0(input$user_input," Plaese give me all R codes based on below codes:","\n",typetext1)
+      user_message <- paste0(input$user_input, wk_reference_header(), typetext1)
     }else{
       user_message <- input$user_input
     }
     typetimes<<-typetimes+1
     chat_history(c(chat_history(), list(list(role = "user", content = user_message))))
     messagesx <<- chat_history()
-    llmmodelx<<-input$llmmodel
-    response_message <- chat(llmmodelx, messagesx, output = "text",#llama3 llama3.1:405b llama3:70b gemma2:27b
-                             keep_alive = "30m",temperature = 0.2, num_predict = 2048,
-                             stream=TRUE)
+    llmmodelx <<- wk_selected_model(input)
+    response_message <- tryCatch(
+      wk_call_llm(input = input, messages = messagesx, temperature = 0.1, num_predict = 8048),
+      error = function(e) paste0("LLM call failed: ", conditionMessage(e))
+    )
     chat_history(c(chat_history(), list(list(role = "assistant", content = response_message))))
     # Convert Markdown to HTML
     convert_to_html <- function(text) {
@@ -529,16 +577,16 @@ server <- function(input, output, session) {
     new_chat <- lapply(chat_history(), function(x) {
       if (x$role == "user") {
         paste0(
-          '<div class="user"><div class="message"><strong>User:</strong> ', 
+          '<div class="user"><div class="message"><strong>User:</strong> ',
           convert_to_html(gsub("Please learn below contents as I tell you. Below are GO contents \\(GO id, GO description, GO category, normalized enrichment score \\(NES\\), protein uniprot ids\\), every GO content is pasted with a semicolon: .* Text: ","",
-                               gsub(" Plaese give me all R codes based on below codes:\n\n.*","",x$content))), 
+                               wk_strip_reference(x$content))),
           '</div></div>'
         )
       } else {
         paste0('<div class="assistant"><div class="message"><strong>Assistant:</strong> ', convert_to_html(x$content), '</div></div>')
       }
     })
-    
+
     updateTextInput(session, "user_input", value = "")
     output$chat_output <- renderUI({
       HTML(paste(new_chat, collapse = "\n"))
@@ -552,76 +600,135 @@ server <- function(input, output, session) {
       extracted <- regmatches(response_messagex, matches1)
       r_code <- gsub("```","",gsub("^```(R|r)", "", extracted))
       r_code <- trimws(r_code)
-      result <- tryCatch({
-        eval(parse(text = r_code))
-      }, error = function(e) {
-        paste("Error in code:", e$message)
-      })
-      code_result(result)
+      wk_eval <- wk_eval_code(r_code, input$user_input, input, "gseaGO module")
+      code_result(wk_eval$value)
+      wk_state(wk_eval)
     } else {
       code_result(NULL)
+      wk_state(list(message = if (grepl("^LLM call failed", response_message)) response_message else "No R code block was found in the model response."))
     }
-    
-    output$code_output <- renderUI({
-      code_resultx<<-code_result()
-      #if (!is.null(code_result())) {
-      #  if (is.ggplot(code_result())) {
-      #    plotOutput("plot_result")
-      #  } else {
-      #    HTML(paste("<pre>", code_result(), "</pre>"))
-      #  }
-      #} else {
-      #  HTML("")
-      #}
-      if(is.ggplot(code_result())|class(code_result())[1]=="gglist"){
-        plotOutput("plot_result",width="100%",height = heightx2())
-      }else if((is.data.frame(code_result())|is.matrix(code_result()))){
-        dataTableOutput("data_result")
-      }else{
-        HTML(paste("<pre>", code_result(), "</pre>"))
-      }
+  })
+    observeEvent(input$wkmod_test_ai_connection, {
+      showModal(
+        modalDialog(
+          title = div(
+            style = "color:#1F4E5F;font-weight:700;",
+            icon("spinner"),
+            " Testing AI Connection..."
+          ),
+          div(
+            style = "font-size:15px;line-height:1.8;",
+            tags$p("WuKong is testing the selected AI backend and model with its default maximum context setting.")
+          ),
+          footer = NULL,
+          easyClose = FALSE
+        )
+      )
+      res <- wk_test_connection(input)
+      removeModal()
+      wk_show_test_modal(res)
     })
-    
-    output$plot_result <- renderPlot({
-      if (!is.null(code_result()) && (is.ggplot(code_result())|class(code_result())[1]=="gglist")) {
-        code_result()
-      }
-    })
-    plot_resultout<-reactive({
-      if (!is.null(code_result()) && (is.ggplot(code_result())|class(code_result())[1]=="gglist")) {
-        code_result()
-      }
-    })
-    output$data_result<-renderDataTable({
-      if (!is.null(code_result()) && (is.data.frame(code_result())|is.matrix(code_result()))) {
-        code_result()
-      }
-    })
-    data_resultout<-reactive({
-      if (!is.null(code_result()) && (is.data.frame(code_result())|is.matrix(code_result()))) {
-        code_result()
-      }
-    })
-    output$goenrichllmplotdl<-downloadHandler(
-      filename = function(){
-        if(is.ggplot(code_result())|class(code_result())[1]=="gglist"){
-          paste("Adjusted.by.LLM_gseaGO.plot",usertimenum,".pdf",sep="")
-        }else{
-          paste("Adjusted.by.LLM_gseaGO.table",usertimenum,".csv",sep="")
+
+    ## Free GPU memory when the user switches to another local model.
+    wk_prev_llm <- reactiveVal(NULL)
+    observeEvent(
+      list(input$wkmod_llm_backend, input$llmmodel,
+           input$wkmod_ollama_model_mode, input$wkmod_ollama_custom_model),
+      {
+        cur_backend <- wk_backend(input)
+        cur_model <- tryCatch(wk_selected_model(input), error = function(e) NULL)
+        prev <- wk_prev_llm()
+        if (!is.null(prev) && identical(prev$backend, "ollama") &&
+            !identical(prev$model, cur_model)) {
+          wk_unload_ollama(prev$model)
         }
-      },
-      content = function(file){
-        if(is.ggplot(code_result())|class(code_result())[1]=="gglist"){
-          pdf(file, width = widthx2()/96,height = heightx2()/96)
-          print(plot_resultout())
-          dev.off()
-        }else{
-          write.csv(data_resultout(),file)
-        }
+        wk_prev_llm(list(backend = cur_backend, model = cur_model))
       }
     )
-    
-  })
-  
+
+    output$code_output <- renderUI({
+      st <- wk_state()
+      if (is.null(st$message) || !nzchar(st$message)) return(NULL)
+      HTML(paste0("<pre style='white-space:pre-wrap; word-break:break-word; margin:0;'>",
+                  wk_html_escape(st$message), "</pre>"))
+    })
+
+    ## Step 6 can hold several figures and several tables: the model may return
+    ## a named list such as list(plot = , scores = , loadings = ).
+    output$wkmod_plot_ui <- renderUI({
+      st <- wk_state()
+      plots <- wk_result_plots(st)
+      if (!length(plots)) return(NULL)
+      hh <- suppressWarnings(as.numeric(input$heightx2))
+      if (is.na(hh) || hh < 150) hh <- 700
+      tagList(lapply(seq_along(plots), function(i) {
+        tagList(
+          wk_caption_ui(st, "plots", i),
+          plotOutput(paste0("wkmod_plot_", i), width = "100%", height = paste0(hh, "px"))
+        )
+      }))
+    })
+
+    local({
+      for (i in seq_len(wk_max_results())) {
+        local({
+          ii <- i
+          output[[paste0("wkmod_plot_", ii)]] <- renderPlot({
+            plots <- wk_result_plots(wk_state())
+            if (length(plots) >= ii) print(plots[[ii]])
+          })
+        })
+      }
+    })
+
+    output$wkmod_table_ui <- renderUI({
+      st <- wk_state()
+      tabs <- wk_result_tables(st)
+      if (!length(tabs)) return(NULL)
+      tagList(lapply(seq_along(tabs), function(i) {
+        tagList(
+          wk_caption_ui(st, "tables", i),
+          dataTableOutput(paste0("wkmod_table_", i))
+        )
+      }))
+    })
+
+    local({
+      for (i in seq_len(wk_max_results())) {
+        local({
+          ii <- i
+          output[[paste0("wkmod_table_", ii)]] <- renderDataTable({
+            tabs <- wk_result_tables(wk_state())
+            if (length(tabs) >= ii) {
+              datatable(as.data.frame(tabs[[ii]]), options = list(pageLength = 10, scrollX = TRUE))
+            }
+          })
+        })
+      }
+    })
+
+    output$wkmod_download_all <- downloadHandler(
+      filename = function() {
+        paste0("WuKong_LLM_results_", format(Sys.time(), "%Y%m%d_%H%M%S"), ".zip")
+      },
+      content = function(file) {
+        ww <- suppressWarnings(as.numeric(input$widthx2))
+        hh <- suppressWarnings(as.numeric(input$heightx2))
+        if (is.na(ww) || ww < 150) ww <- 768
+        if (is.na(hh) || hh < 150) hh <- 576
+        wk_export_bundle(
+          file = file,
+          state = wk_state(),
+          params = wk_collect_params(input),
+          llm = wk_llm_settings(input),
+          chat = isolate(chat_history()),
+          data_label = wk_data_label(input),
+          start_time = format(as.POSIXct(usertimenum, origin = "1970-01-01"), "%Y-%m-%d %H:%M:%S"),
+          module_label = "gseaGO module",
+          fig_width = ww / 96,
+          fig_height = hh / 96
+        )
+      }
+    )
 }
 shinyApp(ui = ui, server = server)

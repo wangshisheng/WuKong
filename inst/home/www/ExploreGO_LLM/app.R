@@ -11,7 +11,22 @@ library(shinyWidgets)
 library(DT)
 library(rvest)
 library(openxlsx)
-list_modelsx <- ollamar::list_models()
+## ---- WuKong shared LLM layer (cloud + local), v1.5.1 ----
+list_modelsx <- list(tryCatch(ollamar::list_models()[[1]],
+                              error = function(e) c("qwen3.8:27b", "gemma3:27b")))
+local({
+  ## Working-copy paths come first: when WuKong is also installed as a package,
+  ## system.file() would otherwise shadow these files with an older copy.
+  cand <- c(
+    file.path("..", "_shared", "wk_llm_cloud.R"),
+    file.path("..", "..", "home", "www", "_shared", "wk_llm_cloud.R"),
+    file.path("..", "..", "inst", "home", "www", "_shared", "wk_llm_cloud.R"),
+    system.file("home/www/_shared/wk_llm_cloud.R", package = "WuKong")
+  )
+  cand <- cand[nzchar(cand) & file.exists(cand)]
+  if (!length(cand)) stop("Cannot locate wk_llm_cloud.R (WuKong shared LLM layer).")
+  sys.source(cand[1], envir = globalenv())
+})
 # Define UI
 ui <- dashboardPage(
   skin = "blue",
@@ -35,8 +50,7 @@ ui <- dashboardPage(
       conditionalPanel(
         condition = "input.loaddatatype==2",
         textAreaInput("examIDzhantie", h5("Pasted gene/protein names/UniProt IDs:"), value = "TP53\nCTNNB1\nBCL6", height = "250px")
-      ),
-      selectInput("llmmodel", "1.3. Choose a Model:", choices = list_modelsx[[1]])
+      )
       # Removed Prompt example link and <br>s from sidebar
     )
   ),
@@ -139,18 +153,35 @@ ui <- dashboardPage(
       )
     ),
     fluidRow(
-      box(
-        width = 12,
-        title = NULL,
-        solidHeader = FALSE,
-        div(class = "input-container",
-            textAreaInput("user_input", NULL, value = "", width = "100%", height = "80px", placeholder = "Type your message here..."),
-            # Add a flex row for prompt example and send button
-            div(
-              class = "prompt-send-row",
-              tags$a(href = "#", id = "example_link", "Prompt example", class = "prompt-link"),
-              actionButton("send", "Send", class = "btn-primary")
-            )
+      column(
+        12,
+        box(
+          width = 12,
+          title = "3. Interaction",
+          status = "primary",
+          solidHeader = TRUE,
+          div(class = "input-container",
+              textAreaInput("user_input", NULL, value = "", width = "100%", height = "120px", placeholder = "Type your message here..."),
+              tags$hr(style = "border-color: grey90; margin-top: 8px; margin-bottom: 8px;"),
+              div(
+                style = "display: flex; align-items: flex-start; gap: 12px;",
+                div(
+                  style = "flex: 1 1 auto; min-width: 0;",
+                  tags$label("LLM Backend Settings:",
+                             style = "display: block; margin: 0 0 4px 0; padding: 0; font-weight: bold; color: #1F4E5F;"),
+                  wk_llm_backend_ui()
+                ),
+                div(
+                  style = "flex: 0 0 178px; display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0;",
+                  actionButton("send", "Send",
+                               style = "width: 100%; margin: 0; color: #FFFFFF; background-color: #18566A; border-color: #18566A; font-weight: bold;"),
+                  actionButton("example_link", "Prompt example",
+                               style = "width: 100%; margin: 0; color: #333333; background-color: #EAEAEA; border-color: #CCCCCC;"),
+                  actionButton("wkmod_test_ai_connection", "Test AI Connection",
+                               style = "width: 100%; margin: 0; color: #14505F; background-color: #E1EFF7; border-color: #B7D8E6;")
+                )
+              )
+          )
         )
       )
     ),
@@ -169,11 +200,9 @@ ui <- dashboardPage(
 # Define server logic
 server <- function(input, output, session) {
   options(shiny.maxRequestSize=100*1024^2)
-  usertimenum<-as.numeric(Sys.time())
   chat_history <- reactiveVal(list())
-  code_result <- reactiveVal(NULL)
   typetimes<-1
-  
+
   webpageout<-reactive({
     if(input$loaddatatype==1){
       url <- input$IDzhantie
@@ -185,17 +214,16 @@ server <- function(input, output, session) {
     zhantieidstr<-zhantieidstr[zhantieidstr!=""]
     zhantieidstr
   })
-  
+
   observeEvent(input$example_clicked, {
-    updateTextInput(session, "user_input", value = "I have found some genes of interest, please summary the functions of every gene and tell me what I could do next.")
+    updateTextInput(session, "user_input", value = "Summarise the functions of every gene in the list and tell me what I could do next. Refer to inner codes.")
   })
-  
+
   observeEvent(input$send, {
     if(typetimes==1){
       load(file = "GOTERMdf.rdata")
       load(file = "UNIPROTids1_9606.rdata")
       zhantieidstrx<<-toupper(webpageout())
-      llmmodelx<<-input$llmmodel
       if(length(zhantieidstrx)>0){
         zhantieidstrx1<-unique(UNIPROTidsdf1[UNIPROTidsdf1$UNIPROT%in%zhantieidstrx,c(1,2)])
         colnames(zhantieidstrx1)[2]<-"Names"
@@ -209,9 +237,12 @@ server <- function(input, output, session) {
         user_messagefirst<-paste0(firstsentence,"\n",zhantieidstrx6)
         chat_history(c(chat_history(), list(list(role = "user", content = user_messagefirst))))
         messagesxx1 <<- chat_history()
-        response_messagefirst <- chat(llmmodelx, messagesxx1, output = "text",
-                                      keep_alive = "30m",temperature = 0.2, num_predict = 2048,
-                                      stream=TRUE)
+        inputxx<<-input
+        response_messagefirst <- tryCatch(
+          wk_call_llm(input = input, messages = messagesxx1, temperature = 0.1,
+                       num_predict = 4096, add_system = FALSE),
+          error = function(e) paste0("LLM call failed: ", conditionMessage(e))
+        )
         chat_history(c(chat_history(), list(list(role = "assistant", content = response_messagefirst))))
         user_message<<-paste0(input$user_input,"\n\n",paste0(zhantieidstrx,collapse = "\n"))
       }else{
@@ -223,9 +254,11 @@ server <- function(input, output, session) {
     }
     chat_history(c(chat_history(), list(list(role = "user", content = user_message))))
     messagesx <<- chat_history()
-    response_message <- chat(llmmodelx, messagesx, output = "text",
-                             keep_alive = "30m",temperature = 0.2, num_predict = 2048,
-                             stream=TRUE)
+    response_message <- tryCatch(
+      wk_call_llm(input = input, messages = messagesx, temperature = 0.1,
+                     num_predict = 8048, add_system = FALSE),
+      error = function(e) paste0("LLM call failed: ", conditionMessage(e))
+    )
     chat_history(c(chat_history(), list(list(role = "assistant", content = response_message))))
     convert_to_html <- function(text){
       markdownToHTML(text = text, fragment.only = TRUE)
@@ -239,8 +272,8 @@ server <- function(input, output, session) {
     new_chat <- lapply(messagesx1,function(x){
       if (x$role == "user"){
         paste0(
-          '<div class="user"><div class="message"><strong>User:</strong> ', 
-          convert_to_html(x$content), 
+          '<div class="user"><div class="message"><strong>User:</strong> ',
+          convert_to_html(x$content),
           '</div></div>'
         )
       }else{
@@ -251,23 +284,46 @@ server <- function(input, output, session) {
     output$chat_output <- renderUI({
       HTML(paste(new_chat, collapse = "\n"))
     })
-    response_messagex <<- response_message
-    if (grepl("```R|```r", response_messagex) | grepl("```", response_messagex)) {
-      matches1 <- regexpr("```(R|r)(.*?)```", response_messagex)
-      extracted <- regmatches(response_messagex, matches1)
-      r_code <- gsub("```","",gsub("^```(R|r)", "", extracted))
-      r_code <- trimws(r_code)
-      result <- tryCatch({
-        eval(parse(text = r_code))
-      }, error = function(e) {
-        paste("Error in code:", e$message)
-      })
-      code_result(result)
-    } else {
-      code_result(NULL)
-    }
   })
+    observeEvent(input$wkmod_test_ai_connection, {
+      showModal(
+        modalDialog(
+          title = div(
+            style = "color:#1F4E5F;font-weight:700;",
+            icon("spinner"),
+            " Testing AI Connection..."
+          ),
+          div(
+            style = "font-size:15px;line-height:1.8;",
+            tags$p("WuKong is testing the selected AI backend and model with its default maximum context setting.")
+          ),
+          footer = NULL,
+          easyClose = FALSE
+        )
+      )
+      res <- wk_test_connection(input)
+      removeModal()
+      wk_show_test_modal(res)
+    })
+
+    ## Free GPU memory when the user switches to another local model.
+    wk_prev_llm <- reactiveVal(NULL)
+    observeEvent(
+      list(input$wkmod_llm_backend, input$llmmodel,
+           input$wkmod_ollama_model_mode, input$wkmod_ollama_custom_model),
+      {
+        cur_backend <- wk_backend(input)
+        cur_model <- tryCatch(wk_selected_model(input), error = function(e) NULL)
+        prev <- wk_prev_llm()
+        if (!is.null(prev) && identical(prev$backend, "ollama") &&
+            !identical(prev$model, cur_model)) {
+          wk_unload_ollama(prev$model)
+        }
+        wk_prev_llm(list(backend = cur_backend, model = cur_model))
+      }
+    )
+
 }
 
-# Run the application 
+# Run the application
 shinyApp(ui = ui, server = server)

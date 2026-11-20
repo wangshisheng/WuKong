@@ -431,7 +431,7 @@ extract_openai_responses_text <- function(obj) {
 call_ollama <- function(
     model,
     messages,
-    temperature = 0.2,
+    temperature = 0.1,
     num_predict = NULL,
     num_ctx = NULL
 ) {
@@ -469,7 +469,7 @@ call_deepseek <- function(
     api_key,
     model,
     messages,
-    temperature = 0.2,
+    temperature = 0.1,
     reasoning_effort = "high",
     thinking_enabled = TRUE
 ) {
@@ -511,7 +511,7 @@ call_kimi <- function(
     api_key,
     model,
     messages,
-    temperature = 0.2
+    temperature = 0.1
 ) {
   if (is.null(api_key) || trimws(api_key) == "") {
     stop("Moonshot / Kimi API Key 为空。请填写 API Key 或设置环境变量 MOONSHOT_API_KEY。")
@@ -557,7 +557,7 @@ call_openai <- function(
     api_key,
     model,
     messages,
-    temperature = 0.2,
+    temperature = 0.1,
     max_output_tokens = NULL
 ) {
   if (is.null(api_key) || trimws(api_key) == "") {
@@ -600,7 +600,7 @@ call_llm <- function(
     openai_api_key = "",
     openai_model = "gpt-5.6-luna",
     ollama_model = "qwen3.8:27b",
-    temperature = 0.2,
+    temperature = 0.1,
     num_predict = NULL,
     num_ctx = NULL,
     reasoning_effort = "high",
@@ -697,7 +697,7 @@ test_llm_connection <- function(
     ollama_model = "qwen3.8:27b",
     ollama_model_mode = "registered",
     ollama_custom_model = "",
-    temperature = 0
+    temperature = 0.1
 ) {
   backend <- match.arg(backend)
 
@@ -1617,7 +1617,7 @@ server <- shinyServer(
         ollama_model = input$llmmodel,
         ollama_model_mode = input$chat_ollama_model_mode %||% "registered",
         ollama_custom_model = input$chat_ollama_custom_model %||% "",
-        temperature = 0
+        temperature = 0.1
       )
 
       removeModal()
@@ -1652,7 +1652,7 @@ server <- shinyServer(
         ollama_model = input$llmmodeloneclick,
         ollama_model_mode = input$oneclick_ollama_model_mode %||% "registered",
         ollama_custom_model = input$oneclick_ollama_custom_model %||% "",
-        temperature = 0
+        temperature = 0.1
       )
 
       removeModal()
@@ -2147,9 +2147,9 @@ server <- shinyServer(
         description = "Achieve robust clustering results through consensus clustering with LLM support. This tool enhances data reliability by combining multiple clustering results for improved accuracy."
       ),
       list(
-        button = "btnDEPannova_LLM",
-        script = "btnDEPannova_LLM.R",
-        img = "DEPannova_LLM.png",
+        button = "btnDEPanova_LLM",
+        script = "btnDEPanova_LLM.R",
+        img = "DEPanova_LLM.png",
         title = "One-way ANOVA",
         description = "Perform differential expression analysis using one-way ANOVA tests with the help of LLMs. This tool is valuable for identifying significant differences between groups in datasets."
       ),
@@ -2509,10 +2509,10 @@ server <- shinyServer(
         description = "Generate heatscatter plots that combine scatterplots with color gradients to represent data density. LLMs assist in creating visually appealing and informative plots."
       ),
       list(
-        button = "btnHistgramDensity_LLM",
-        script = "btnHistgramDensity_LLM.R",
-        img = "HistgramDensity_LLM.png",
-        title = "Histgram and Density Plot",
+        button = "btnHistogramDensity_LLM",
+        script = "btnHistogramDensity_LLM.R",
+        img = "HistogramDensity_LLM.png",
+        title = "Histogram and Density Plot",
         description = "Create combined histogram and density plots to visualize data distributions. LLMs provide guidance in customizing and interpreting these plots."
       ),
       list(
@@ -2642,9 +2642,9 @@ server <- shinyServer(
         description = "Generate volcano plots to identify significant changes in data. LLMs simplify the process, ensuring accurate and visually appealing results."
       ),
       list(
-        button = "btnWorldCloud_LLM",
-        script = "btnWorldCloud_LLM.R",
-        img = "WorldCloud_LLM.png",
+        button = "btnWordCloud_LLM",
+        script = "btnWordCloud_LLM.R",
+        img = "WordCloud_LLM.png",
         title = "Word Cloud Plot",
         description = "Create word clouds to visualize text data. LLMs assist in generating aesthetically pleasing and informative visualizations."
       )
@@ -2694,7 +2694,7 @@ server <- shinyServer(
         "Bar and Point Plot",
         "Box and Point Plot",
         "Correlation Plot",
-        "Histgram and Density Plot",
+        "Histogram and Density Plot",
         "Rain Cloud Plot",
         "Rank Point Plot",
         "ROC Plot",

@@ -11,7 +11,22 @@ library(DT)
 library(esquisse)
 library(ggsci)
 library(openxlsx)
-list_modelsx <- ollamar::list_models()
+## ---- WuKong shared LLM layer (cloud + local), v1.5.1 ----
+list_modelsx <- list(tryCatch(ollamar::list_models()[[1]],
+                              error = function(e) c("qwen3.8:27b", "gemma3:27b")))
+local({
+  ## Working-copy paths come first: when WuKong is also installed as a package,
+  ## system.file() would otherwise shadow these files with an older copy.
+  cand <- c(
+    file.path("..", "_shared", "wk_llm_cloud.R"),
+    file.path("..", "..", "home", "www", "_shared", "wk_llm_cloud.R"),
+    file.path("..", "..", "inst", "home", "www", "_shared", "wk_llm_cloud.R"),
+    system.file("home/www/_shared/wk_llm_cloud.R", package = "WuKong")
+  )
+  cand <- cand[nzchar(cand) & file.exists(cand)]
+  if (!length(cand)) stop("Cannot locate wk_llm_cloud.R (WuKong shared LLM layer).")
+  sys.source(cand[1], envir = globalenv())
+})
 ###########
 ######ui.R
 ###########
@@ -82,7 +97,7 @@ ui <- dashboardPage(
   "))
     ),
     div(class = "busy",
-        h2(strong("Wukong is calculating, please wait...")),
+        h2(strong("WuKong is calculating, please wait...")),
         img(src="rmd_loader.gif")
     ),
     tabItems(
@@ -294,12 +309,24 @@ ui <- dashboardPage(
                                 placeholder = "Enter your message here...")
               )
             ),
+            tags$hr(style = "border-color: grey90; margin-top: 8px; margin-bottom: 8px;"),
             div(
-              selectInput("llmmodel", "Choose a local LLM:", choices = list_modelsx[[1]],width="40%"),
-              actionButton("example_link", "Prompt example",
-                           style = "color: white; background-color: grey;margin-left: 5px;margin-top: 0px;"),
-              actionButton("send", "Send", class = "btn-primary",
-                           style="color: white;font-weight: bold;margin-top:0px;margin-left:60%;width:100px;")
+              style = "display: flex; align-items: flex-start; gap: 12px;",
+              div(
+                style = "flex: 1 1 auto; min-width: 0;",
+                tags$label("LLM Backend Settings:",
+                           style = "display: block; margin: 0 0 4px 0; padding: 0; font-weight: bold; color: #1F4E5F;"),
+                wk_llm_backend_ui()
+              ),
+              div(
+                style = "flex: 0 0 178px; display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0;",
+                actionButton("send", "Send",
+                             style = "width: 100%; margin: 0; color: #FFFFFF; background-color: #18566A; border-color: #18566A; font-weight: bold;"),
+                actionButton("example_link", "Prompt example",
+                             style = "width: 100%; margin: 0; color: #333333; background-color: #EAEAEA; border-color: #CCCCCC;"),
+                actionButton("wkmod_test_ai_connection", "Test AI Connection",
+                             style = "width: 100%; margin: 0; color: #14505F; background-color: #E1EFF7; border-color: #B7D8E6;")
+              )
             )
           )
         ),
@@ -313,23 +340,21 @@ ui <- dashboardPage(
             solidHeader = TRUE,
             collapsible = FALSE,
             fluidRow(
-              column(2, downloadButton("DivergingBarllmplotdl", "Download")),
+              column(4, downloadButton("wkmod_download_all", "Download all results")),
               column(
-                5,
-                div(style = "display: flex; align-items:left;padding:0px;margin-left: 50px;margin-top: 0px;margin-bottom: 0px;",
-                    span(h5("Height:"), style = "margin-top: 0px;margin-bottom: 0px;"),
-                    numericInput("heightx2", NULL, 700)
-                )
+                4,
+                div(style = "display: flex; align-items: center; gap: 6px;",
+                    span(h5("Height:")), numericInput("heightx2", NULL, 700))
               ),
               column(
-                5,
-                div(style = "display: flex; align-items: left;padding:0px;margin-left: 20px;margin-right: 40px;margin-top: 0px;margin-bottom: 0px;",
-                    span(h5("Width:"), style = "margin-top: 0px;margin-bottom: 0px;"),
-                    numericInput("widthx2", NULL, 700)
-                )
+                4,
+                div(style = "display: flex; align-items: center; gap: 6px;",
+                    span(h5("Width:")), numericInput("widthx2", NULL, 700))
               )
             ),
-            div(style = "overflow-x: auto;overflow-y: auto;height: 600px;", uiOutput("code_output"))
+            div(style = "overflow-x: auto; overflow-y: auto;", uiOutput("code_output")),
+            div(style = "margin-top: 6px;", uiOutput("wkmod_plot_ui")),
+            div(style = "margin-top: 6px;", uiOutput("wkmod_table_ui"))
           )
         )
       )
@@ -440,12 +465,11 @@ server <- function(input, output, session) {
           library(gghalves)
           library(reshape2)
           RainClouddata1<-melt(RainClouddata)
-          RainClouddata1$Group<-rep(RainCloudclassname,each=nrow(RainClouddata))
+          RainClouddata1$Group<-factor(setNames(rep(RainCloudclassname,length.out=ncol(RainClouddata)),colnames(RainClouddata))[as.character(RainClouddata1$variable)])
           ggplot(RainClouddata1, aes(variable, value,fill=Group)) + 
             ggdist::stat_halfeye(adjust = .5, width = .3, .width = 0, justification = -.3, point_colour = NA) + 
             geom_boxplot(width = .1, outlier.shape = NA) +
-            gghalves::geom_half_point(aes(color=Group),side = "l", range_scale = .4, 
-                                      alpha = .5,transformation = position_jitter(seed = 123))+
+            geom_point(aes(color=Group),position=position_jitter(seed = 123, width = .08),alpha = .4,size = .8)+
             scale_fill_manual(values = pointcolx)+
             scale_color_manual(values = pointcolx)+
             coord_flip()+
@@ -491,12 +515,11 @@ server <- function(input, output, session) {
           library(gghalves)
           library(reshape2)
           RainClouddata1<-melt(RainClouddata)
-          RainClouddata1$Group<-rep(RainCloudclassname,each=nrow(RainClouddata))
+          RainClouddata1$Group<-factor(setNames(rep(RainCloudclassname,length.out=ncol(RainClouddata)),colnames(RainClouddata))[as.character(RainClouddata1$variable)])
           ggplot(RainClouddata1, aes(variable, value,fill=Group)) + 
             ggdist::stat_halfeye(adjust = .5, width = .3, .width = 0, justification = -.3, point_colour = NA) + 
             geom_boxplot(width = .1, outlier.shape = NA) +
-            gghalves::geom_half_point(aes(color=Group),side = "l", range_scale = .4, 
-                                      alpha = .5,transformation = position_jitter(seed = 123))+
+            geom_point(aes(color=Group),position=position_jitter(seed = 123, width = .08),alpha = .4,size = .8)+
             scale_fill_manual(values = pointcolx)+
             scale_color_manual(values = pointcolx)+
             coord_flip()+
@@ -518,11 +541,10 @@ server <- function(input, output, session) {
   ##
   chat_history <- reactiveVal(list())
   code_result <- reactiveVal(NULL)
+  wk_state <- reactiveVal(list())
   typetimes<-1
   observeEvent(input$example_clicked, {
-    #I want to process DivergingBar using an example data in R and and visualize individual scores using ggplot2, please put the whole R codes together
-    #updateTextInput(session, "user_input", value = "The input data is named DivergingBardata, in which rows are proteins and columns are samples, the first four columns are Group A and the last four columns are Group B. I want to process DivergingBar in R to visualize individual scores and put all codes together.")
-    updateTextInput(session, "user_input", value = "Please increase the point size. Refer to inner codes.")# and point shapes are circle
+    updateTextInput(session, "user_input", value = "Reshape the matrix to long format and draw a rain cloud plot combining a half-eye, a boxplot and jittered points. Refer to inner codes.")
   })
   heightx2<-reactive({
     input$heightx2
@@ -553,25 +575,30 @@ server <- function(input, output, session) {
     if(length(user_inputx1)>0){
       typetext1<-'
 library(ggplot2)
-library(ggforce)
 library(ggdist)
-library(gghalves)
 library(reshape2)
-RainClouddata1<-melt(RainClouddata)
-RainClouddata1$Group<-rep(RainCloudclassname,each=nrow(RainClouddata))
-ggplot(RainClouddata1, aes(variable, value,fill=Group)) + 
-  ggdist::stat_halfeye(adjust = .5, width = .3, .width = 0, justification = -.3, point_colour = NA) + 
-  geom_boxplot(width = .1, outlier.shape = NA) +
-  gghalves::geom_half_point(aes(color=Group),side = "l", range_scale = .4, size=5,
-  alpha = .5,transformation = position_jitter(seed = 123))+
-  scale_fill_manual(values = c("blue","red"))+
-  scale_color_manual(values = c("blue","red"))+
-  coord_flip()+
-  theme_bw()+
-  theme(legend.position = "none",panel.grid.minor = element_blank(),
-  panel.grid.major = element_blank())
+## RainClouddata: proteins (rows) x samples (columns); RainCloudclassname holds the
+## group of every sample and RainCloud_fenzu_num the number of replicates per group.
+## The group column must follow the sample column, and the jittered points are drawn
+## with geom_point(position = position_jitter()) because gghalves::geom_half_point()
+## of the installed gghalves version fails while converting the layer to a grob.
+RainClouddata1 <- melt(as.matrix(RainClouddata))
+colnames(RainClouddata1) <- c("Protein", "Sample", "Value")
+grp <- setNames(rep(RainCloudclassname, length.out = ncol(RainClouddata)), colnames(RainClouddata))
+RainClouddata1$Group <- factor(grp[as.character(RainClouddata1$Sample)])
+ggplot(RainClouddata1, aes(Sample, Value, fill = Group)) +
+      ggdist::stat_halfeye(adjust = .5, width = .3, .width = 0, justification = -.3, point_colour = NA) +
+      geom_boxplot(width = .1, outlier.shape = NA) +
+      geom_point(aes(color = Group), position = position_jitter(seed = 123, width = .08),
+                 alpha = .35, size = .8) +
+      scale_fill_manual(values = c("blue", "red")) +
+      scale_color_manual(values = c("blue", "red")) +
+      coord_flip() +
+      theme_bw() +
+      theme(legend.position = "none", panel.grid.minor = element_blank(),
+            panel.grid.major = element_blank())
       '
-    user_message <- paste0(input$user_input," Plaese just copy below codes to give me the R codes and no interpretation:","\n",typetext1)
+    user_message <- paste0(input$user_input, wk_reference_header(), typetext1)
     }else{
       user_message <- input$user_input
     }
@@ -579,10 +606,11 @@ ggplot(RainClouddata1, aes(variable, value,fill=Group)) +
     typetimes<<-typetimes+1
     chat_history(c(chat_history(), list(list(role = "user", content = user_message))))
     messagesx <<- chat_history()
-    llmmodelx<<-input$llmmodel
-    response_message <- chat(llmmodelx, messagesx, output = "text",#llama3 llama3.1:405b llama3:70b gemma2:27b
-                             keep_alive = "30m",temperature = 0.2, num_predict = 2048,
-                             stream=TRUE)
+    llmmodelx <<- wk_selected_model(input)
+    response_message <- tryCatch(
+      wk_call_llm(input = input, messages = messagesx, temperature = 0.1, num_predict = 8048),
+      error = function(e) paste0("LLM call failed: ", conditionMessage(e))
+    )
     chat_history(c(chat_history(), list(list(role = "assistant", content = response_message))))
     # Convert Markdown to HTML
     convert_to_html <- function(text){
@@ -593,7 +621,7 @@ ggplot(RainClouddata1, aes(variable, value,fill=Group)) +
       if (x$role == "user"){
         paste0(
           '<div class="user"><div class="message"><strong>User:</strong> ', 
-          convert_to_html(gsub(" Plaese just copy below codes to give me the R codes and no interpretation:\n\n.*","",x$content)), 
+          convert_to_html(wk_strip_reference(x$content)), 
           '</div></div>'
         )
       }else{
@@ -615,79 +643,135 @@ ggplot(RainClouddata1, aes(variable, value,fill=Group)) +
       extracted <- regmatches(response_messagex, matches1)
       r_code <- gsub("```","",gsub("^```(R|r)", "", extracted))
       r_code <- trimws(r_code)
-      result <- tryCatch({
-        eval(parse(text = r_code))
-      }, error = function(e) {
-        paste("Error in code:", e$message)
-      })
-      code_result(result)
+      wk_eval <- wk_eval_code(r_code, input$user_input, input, "RainCloud module")
+      code_result(wk_eval$value)
+      wk_state(wk_eval)
     } else {
       code_result(NULL)
+      wk_state(list(message = if (grepl("^LLM call failed", response_message)) response_message else "No R code block was found in the model response."))
     }
-    
-    output$code_output <- renderUI({
-      code_resultx<<-code_result()
-      #if (!is.null(code_result())) {
-      #  if (is.ggplot(code_result())) {
-      #    plotOutput("plot_result")
-      #  } else {
-      #    HTML(paste("<pre>", code_result(), "</pre>"))
-      #  }
-      #} else {
-      #  HTML("")
-      #}
-      if(is.ggplot(code_result())){
-        #div(style = "overflow-x: auto;overflow-y: auto;", plotOutput("plot_result",width="100%",height = heightx2()))
-        plotOutput("plot_result",width="100%",height = heightx2())
-      }else if((is.data.frame(code_result())|is.matrix(code_result()))){
-        #div(style = "overflow-x: auto;overflow-y: auto;", dataTableOutput("data_result"))
-        dataTableOutput("data_result")
-      }else{
-        #div(style = "overflow-x: auto;overflow-y: auto;", HTML(paste("<pre>", code_result(), "</pre>")))
-        HTML(paste("<pre>", code_result(), "</pre>"))
-      }
+  })
+    observeEvent(input$wkmod_test_ai_connection, {
+      showModal(
+        modalDialog(
+          title = div(
+            style = "color:#1F4E5F;font-weight:700;",
+            icon("spinner"),
+            " Testing AI Connection..."
+          ),
+          div(
+            style = "font-size:15px;line-height:1.8;",
+            tags$p("WuKong is testing the selected AI backend and model with its default maximum context setting.")
+          ),
+          footer = NULL,
+          easyClose = FALSE
+        )
+      )
+      res <- wk_test_connection(input)
+      removeModal()
+      wk_show_test_modal(res)
     })
-    
-    output$plot_result <- renderPlot({
-      if (!is.null(code_result()) && is.ggplot(code_result())) {
-        code_result()
-      }
-    })
-    plot_resultout<-reactive({
-      if (!is.null(code_result()) && is.ggplot(code_result())) {
-        code_result()
-      }
-    })
-    output$data_result<-renderDataTable({
-      if (!is.null(code_result()) && (is.data.frame(code_result())|is.matrix(code_result()))) {
-        code_result()
-      }
-    })
-    data_resultout<-reactive({
-      if (!is.null(code_result()) && (is.data.frame(code_result())|is.matrix(code_result()))) {
-        code_result()
-      }
-    })
-    output$DivergingBarllmplotdl<-downloadHandler(
-      filename = function(){
-        if(is.ggplot(code_result())){
-          paste("Adjusted.by.LLM_RainCloud.plot",usertimenum,".pdf",sep="")
-        }else{
-          paste("Adjusted.by.LLM_RainCloud.table",usertimenum,".csv",sep="")
+
+    ## Free GPU memory when the user switches to another local model.
+    wk_prev_llm <- reactiveVal(NULL)
+    observeEvent(
+      list(input$wkmod_llm_backend, input$llmmodel,
+           input$wkmod_ollama_model_mode, input$wkmod_ollama_custom_model),
+      {
+        cur_backend <- wk_backend(input)
+        cur_model <- tryCatch(wk_selected_model(input), error = function(e) NULL)
+        prev <- wk_prev_llm()
+        if (!is.null(prev) && identical(prev$backend, "ollama") &&
+            !identical(prev$model, cur_model)) {
+          wk_unload_ollama(prev$model)
         }
-      },
-      content = function(file){
-        if(is.ggplot(code_result())){
-          pdf(file, width = widthx2()/96,height = heightx2()/96)
-          print(plot_resultout())
-          dev.off()
-        }else{
-          write.csv(data_resultout(),file)
-        }
+        wk_prev_llm(list(backend = cur_backend, model = cur_model))
       }
     )
-    
-  })
-  
+
+    output$code_output <- renderUI({
+      st <- wk_state()
+      if (is.null(st$message) || !nzchar(st$message)) return(NULL)
+      HTML(paste0("<pre style='white-space:pre-wrap; word-break:break-word; margin:0;'>",
+                  wk_html_escape(st$message), "</pre>"))
+    })
+
+    ## Step 6 can hold several figures and several tables: the model may return
+    ## a named list such as list(plot = , scores = , loadings = ).
+    output$wkmod_plot_ui <- renderUI({
+      st <- wk_state()
+      plots <- wk_result_plots(st)
+      if (!length(plots)) return(NULL)
+      hh <- suppressWarnings(as.numeric(input$heightx2))
+      if (is.na(hh) || hh < 150) hh <- 700
+      tagList(lapply(seq_along(plots), function(i) {
+        tagList(
+          wk_caption_ui(st, "plots", i),
+          plotOutput(paste0("wkmod_plot_", i), width = "100%", height = paste0(hh, "px"))
+        )
+      }))
+    })
+
+    local({
+      for (i in seq_len(wk_max_results())) {
+        local({
+          ii <- i
+          output[[paste0("wkmod_plot_", ii)]] <- renderPlot({
+            plots <- wk_result_plots(wk_state())
+            if (length(plots) >= ii) print(plots[[ii]])
+          })
+        })
+      }
+    })
+
+    output$wkmod_table_ui <- renderUI({
+      st <- wk_state()
+      tabs <- wk_result_tables(st)
+      if (!length(tabs)) return(NULL)
+      tagList(lapply(seq_along(tabs), function(i) {
+        tagList(
+          wk_caption_ui(st, "tables", i),
+          dataTableOutput(paste0("wkmod_table_", i))
+        )
+      }))
+    })
+
+    local({
+      for (i in seq_len(wk_max_results())) {
+        local({
+          ii <- i
+          output[[paste0("wkmod_table_", ii)]] <- renderDataTable({
+            tabs <- wk_result_tables(wk_state())
+            if (length(tabs) >= ii) {
+              datatable(as.data.frame(tabs[[ii]]), options = list(pageLength = 10, scrollX = TRUE))
+            }
+          })
+        })
+      }
+    })
+
+    output$wkmod_download_all <- downloadHandler(
+      filename = function() {
+        paste0("WuKong_LLM_results_", format(Sys.time(), "%Y%m%d_%H%M%S"), ".zip")
+      },
+      content = function(file) {
+        ww <- suppressWarnings(as.numeric(input$widthx2))
+        hh <- suppressWarnings(as.numeric(input$heightx2))
+        if (is.na(ww) || ww < 150) ww <- 768
+        if (is.na(hh) || hh < 150) hh <- 576
+        wk_export_bundle(
+          file = file,
+          state = wk_state(),
+          params = wk_collect_params(input),
+          llm = wk_llm_settings(input),
+          chat = isolate(chat_history()),
+          data_label = wk_data_label(input),
+          start_time = format(as.POSIXct(usertimenum, origin = "1970-01-01"), "%Y-%m-%d %H:%M:%S"),
+          module_label = "RainCloud module",
+          fig_width = ww / 96,
+          fig_height = hh / 96
+        )
+      }
+    )  
 }
 shinyApp(ui = ui, server = server)

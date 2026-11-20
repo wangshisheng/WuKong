@@ -11,7 +11,22 @@ library(DT)
 library(esquisse)
 library(ggsci)
 library(openxlsx)
-list_modelsx <- ollamar::list_models()
+## ---- WuKong shared LLM layer (cloud + local), v1.5.1 ----
+list_modelsx <- list(tryCatch(ollamar::list_models()[[1]],
+                              error = function(e) c("qwen3.8:27b", "gemma3:27b")))
+local({
+  ## Working-copy paths come first: when WuKong is also installed as a package,
+  ## system.file() would otherwise shadow these files with an older copy.
+  cand <- c(
+    file.path("..", "_shared", "wk_llm_cloud.R"),
+    file.path("..", "..", "home", "www", "_shared", "wk_llm_cloud.R"),
+    file.path("..", "..", "inst", "home", "www", "_shared", "wk_llm_cloud.R"),
+    system.file("home/www/_shared/wk_llm_cloud.R", package = "WuKong")
+  )
+  cand <- cand[nzchar(cand) & file.exists(cand)]
+  if (!length(cand)) stop("Cannot locate wk_llm_cloud.R (WuKong shared LLM layer).")
+  sys.source(cand[1], envir = globalenv())
+})
 ###########
 ######ui.R
 ###########
@@ -70,7 +85,7 @@ ui <- dashboardPage(
 #user_input {
             border-color: #6495ED; /* Change this to your desired border color */
 }
-          
+
   "))),
       tags$script(HTML("
     $(document).on('shiny:connected', function() {
@@ -82,7 +97,7 @@ ui <- dashboardPage(
   "))
     ),
     div(class = "busy",
-        h2(strong("Wukong is calculating, please wait...")),
+        h2(strong("WuKong is calculating, please wait...")),
         img(src="rmd_loader.gif")
     ),
     tabItems(
@@ -186,7 +201,7 @@ ui <- dashboardPage(
                   "aaas"=pal_aaas("default")(10),
                   "nejm"=pal_nejm("default")(8),
                   "pal"=scales::brewer_pal(palette = "Paired")(8)
-                ), 
+                ),
                 selected=c("#3C5488FF","#DC0000FF"),
                 plainColor = T,
                 multiple = TRUE
@@ -242,12 +257,24 @@ ui <- dashboardPage(
                                 placeholder = "Enter your message here...")
               )
             ),
+            tags$hr(style = "border-color: grey90; margin-top: 8px; margin-bottom: 8px;"),
             div(
-              selectInput("llmmodel", "Choose a local LLM:", choices = list_modelsx[[1]],width="40%"),
-              actionButton("example_link", "Prompt example",
-                           style = "color: white; background-color: grey;margin-left: 5px;margin-top: 0px;"),
-              actionButton("send", "Send", class = "btn-primary",
-                           style="color: white;font-weight: bold;margin-top:0px;margin-left:60%;width:100px;")
+              style = "display: flex; align-items: flex-start; gap: 12px;",
+              div(
+                style = "flex: 1 1 auto; min-width: 0;",
+                tags$label("LLM Backend Settings:",
+                           style = "display: block; margin: 0 0 4px 0; padding: 0; font-weight: bold; color: #1F4E5F;"),
+                wk_llm_backend_ui()
+              ),
+              div(
+                style = "flex: 0 0 178px; display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0;",
+                actionButton("send", "Send",
+                             style = "width: 100%; margin: 0; color: #FFFFFF; background-color: #18566A; border-color: #18566A; font-weight: bold;"),
+                actionButton("example_link", "Prompt example",
+                             style = "width: 100%; margin: 0; color: #333333; background-color: #EAEAEA; border-color: #CCCCCC;"),
+                actionButton("wkmod_test_ai_connection", "Test AI Connection",
+                             style = "width: 100%; margin: 0; color: #14505F; background-color: #E1EFF7; border-color: #B7D8E6;")
+              )
             )
           )
         ),
@@ -261,23 +288,21 @@ ui <- dashboardPage(
             solidHeader = TRUE,
             collapsible = FALSE,
             fluidRow(
-              column(2, downloadButton("DivergingBarllmplotdl", "Download")),
+              column(4, downloadButton("wkmod_download_all", "Download all results")),
               column(
-                5,
-                div(style = "display: flex; align-items:left;padding:0px;margin-left: 50px;margin-top: 0px;margin-bottom: 0px;",
-                    span(h5("Height:"), style = "margin-top: 0px;margin-bottom: 0px;"),
-                    numericInput("heightx2", NULL, 600)
-                )
+                4,
+                div(style = "display: flex; align-items: center; gap: 6px;",
+                    span(h5("Height:")), numericInput("heightx2", NULL, 700))
               ),
               column(
-                5,
-                div(style = "display: flex; align-items: left;padding:0px;margin-left: 20px;margin-right: 40px;margin-top: 0px;margin-bottom: 0px;",
-                    span(h5("Width:"), style = "margin-top: 0px;margin-bottom: 0px;"),
-                    numericInput("widthx2", NULL, 600)
-                )
+                4,
+                div(style = "display: flex; align-items: center; gap: 6px;",
+                    span(h5("Width:")), numericInput("widthx2", NULL, 700))
               )
             ),
-            div(style = "overflow-x: auto;overflow-y: auto;height: 600px;", uiOutput("code_output"))
+            div(style = "overflow-x: auto; overflow-y: auto;", uiOutput("code_output")),
+            div(style = "margin-top: 6px;", uiOutput("wkmod_plot_ui")),
+            div(style = "margin-top: 6px;", uiOutput("wkmod_table_ui"))
           )
         )
       )
@@ -353,8 +378,8 @@ server <- function(input, output, session) {
       output$ClusterCorNetplot<-renderPlot({
         RCSdata<<-peaksdataout()
         if(ncol(RCSdata)==1){
-          ggplot() + 
-            annotate("text", x = 4, y = 25, size=6,col="red", label = 'No uploaded data and No plot here.\n Please upload data or click the example data.') + 
+          ggplot() +
+            annotate("text", x = 4, y = 25, size=6,col="red", label = 'No uploaded data and No plot here.\n Please upload data or click the example data.') +
             theme_void()
         }else{
           if(input$loaddatatype==1){
@@ -403,8 +428,8 @@ server <- function(input, output, session) {
       ClusterCorNetplotout<-reactive({
         RCSdata<<-peaksdataout()
         if(ncol(RCSdata)==1){
-          ggplot() + 
-            annotate("text", x = 4, y = 25, size=6,col="red", label = 'No uploaded data and No plot here.\n Please upload data or click the example data.') + 
+          ggplot() +
+            annotate("text", x = 4, y = 25, size=6,col="red", label = 'No uploaded data and No plot here.\n Please upload data or click the example data.') +
             theme_void()
         }else{
           if(input$loaddatatype==1){
@@ -445,7 +470,9 @@ server <- function(input, output, session) {
                   time = rcstimex,
                   exposure = rcsexposurex,
                   covariates = rcscovariatex,
-                  group = rcsgroupx)
+                  group = rcsgroupx)+
+            scale_color_manual(values = colorx)+
+            scale_fill_manual(values = colorx)
         }
       })
       output$DivergingBardefaultplotdl<-downloadHandler(
@@ -461,11 +488,10 @@ server <- function(input, output, session) {
   ##
   chat_history <- reactiveVal(list())
   code_result <- reactiveVal(NULL)
+  wk_state <- reactiveVal(list())
   typetimes<-1
   observeEvent(input$example_clicked, {
-    #I want to process DivergingBar using an example data in R and and visualize individual scores using ggplot2, please put the whole R codes together
-    #updateTextInput(session, "user_input", value = "The input data is named DivergingBardata, in which rows are proteins and columns are samples, the first four columns are Group A and the last four columns are Group B. I want to process DivergingBar in R to visualize individual scores and put all codes together.")
-    updateTextInput(session, "user_input", value = "Change the line colors to blue and red. Refer to inner codes.")# and point shapes are circle
+    updateTextInput(session, "user_input", value = "Fit a restricted cubic spline for the outcome status on age adjusted for sex and race, and plot the non-linear dose-response curve with its confidence band. Refer to inner codes.")
   })
   heightx2<-reactive({
     input$heightx2
@@ -474,19 +500,69 @@ server <- function(input, output, session) {
     input$widthx2
   })
   observeEvent(input$send, {
+    if(input$loaddatatype==1){
+      rcsoutcomex<<-isolate(input$rcsoutcomex1)
+      rcsexposurex<<-isolate(input$rcsexposurex1)
+      rcscovariatex<<-strsplit(isolate(input$rcscovariatex1),";")[[1]]
+      if(rcscovariatex[1]==""){
+        rcscovariatex<-NULL
+      }
+      rcstimex<<-isolate(input$rcstimex1)
+      if(rcstimex==""){
+        rcstimex<-NULL
+      }
+      rcsgroupx<<-isolate(input$rcsgroupx1)
+      if(rcsgroupx==""){
+        rcsgroupx<-NULL
+      }
+    }else{
+      rcsoutcomex<<-isolate(input$rcsoutcomex2)
+      rcsexposurex<<-isolate(input$rcsexposurex2)
+      rcscovariatex<<-strsplit(isolate(input$rcscovariatex2),";")[[1]]
+      if(rcscovariatex[1]==""){
+        rcscovariatex<-NULL
+      }
+      rcstimex<<-isolate(input$rcstimex2)
+      if(rcstimex==""){
+        rcstimex<-NULL
+      }
+      rcsgroupx<<-isolate(input$rcsgroupx2)
+      if(rcsgroupx==""){
+        rcsgroupx<-NULL
+      }
+    }
+    colorx<<-isolate(input$colorx1)
     RCSdata<<-peaksdataout()
     user_inputx<<-input$user_input
     user_inputx1<-grep("Refer to inner codes(\\.)?|=>",user_inputx,ignore.case = T)
     #req(input$user_input)
     if(length(user_inputx1)>0){
       typetext1<-'
+## WuKong already provides every object this module needs:
+##   RCSdata       : the analysed data.frame (size, time, status, age, sex, race)
+##   rcsoutcomex   : outcome/status column      -> "status"
+##   rcstimex      : follow-up time column      -> "time"
+##   rcsexposurex  : exposure column            -> "age"
+##   rcscovariatex : covariates to adjust for   -> c("sex", "race")
+##   rcsgroupx     : grouping variable          -> "sex"
+##   colorx        : colours of the groups      -> c("#3C5488FF", "#DC0000FF")
+## The module ships plotRCS::rcsplot(), the only RCS implementation available
+## here. Call it with the objects above and keep the code below unchanged; do
+## not rebuild the spline with splines::ns(), survival::coxph() or rms::rcs().
 library(plotRCS)
-##RCS curves for a Cox regression model
-rcsplot(data = RCSdata,outcome = "status",time = "time",exposure = "age",covariates = c("sex","race"),group = "sex")+
-      scale_color_manual(values = c("blue","red"))+
-      scale_fill_manual(values = c("blue","red"))
+if (is.null(colorx) || !length(colorx)) colorx <- c("#4DBBD5FF", "#00A087FF", "#3C5488FF")
+# Restricted cubic spline (Cox model) of the exposure adjusted for the
+# covariates: non-linear dose-response curve with its confidence band
+rcsplot(data = RCSdata,
+        outcome = rcsoutcomex,
+        time = rcstimex,
+        exposure = rcsexposurex,
+        covariates = rcscovariatex,
+        group = rcsgroupx) +
+      scale_color_manual(values = colorx) +
+      scale_fill_manual(values = colorx)
       '
-      user_message <- paste0(input$user_input," Plaese just copy below all codes to give me the R codes and no interpretation:","\n",typetext1)
+      user_message <- paste0(input$user_input, wk_reference_header(),"\n\nJust use the below codes and no add other codes.\n\n", typetext1)#wk_reference_header(),
     }else{
       user_message <- input$user_input
     }
@@ -494,10 +570,12 @@ rcsplot(data = RCSdata,outcome = "status",time = "time",exposure = "age",covaria
     typetimes<<-typetimes+1
     chat_history(c(chat_history(), list(list(role = "user", content = user_message))))
     messagesx <<- chat_history()
-    llmmodelx<<-input$llmmodel
-    response_message <- chat(llmmodelx, messagesx, output = "text",#llama3 llama3.1:405b llama3:70b gemma2:27b
-                             keep_alive = "30m",temperature = 0.2, num_predict = 2048,
-                             stream=TRUE)
+    llmmodelx <<- wk_selected_model(input)
+    inputxx<<-input
+    response_message <- tryCatch(
+      wk_call_llm(input = input, messages = messagesx, temperature = 0.1, num_predict = 8048),
+      error = function(e) paste0("LLM call failed: ", conditionMessage(e))
+    )
     chat_history(c(chat_history(), list(list(role = "assistant", content = response_message))))
     # Convert Markdown to HTML
     convert_to_html <- function(text){
@@ -507,15 +585,15 @@ rcsplot(data = RCSdata,outcome = "status",time = "time",exposure = "age",covaria
     new_chat <- lapply(chat_history(),function(x){
       if (x$role == "user"){
         paste0(
-          '<div class="user"><div class="message"><strong>User:</strong> ', 
-          convert_to_html(gsub(" Plaese just copy below all codes to give me the R codes and no interpretation:\n\n.*","",x$content)), 
+          '<div class="user"><div class="message"><strong>User:</strong> ',
+          convert_to_html(wk_strip_reference(gsub("\n\nJust use the below codes and no add other codes.\n\n","",x$content))),
           '</div></div>'
         )
       }else{
         paste0('<div class="assistant"><div class="message"><strong>Assistant:</strong> ', convert_to_html(x$content), '</div></div>')
       }
     })
-    
+
     updateTextInput(session, "user_input", value = "")
     output$chat_output <- renderUI({
       HTML(paste(new_chat, collapse = "\n"))
@@ -530,79 +608,135 @@ rcsplot(data = RCSdata,outcome = "status",time = "time",exposure = "age",covaria
       extracted <- regmatches(response_messagex, matches1)
       r_code <- gsub("```","",gsub("^```(R|r)", "", extracted))
       r_code <- trimws(r_code)
-      result <- tryCatch({
-        eval(parse(text = r_code))
-      }, error = function(e) {
-        paste("Error in code:", e$message)
-      })
-      code_result(result)
+      wk_eval <- wk_eval_code(r_code, input$user_input, input, "RCS module")
+      code_result(wk_eval$value)
+      wk_state(wk_eval)
     } else {
       code_result(NULL)
+      wk_state(list(message = if (grepl("^LLM call failed", response_message)) response_message else "No R code block was found in the model response."))
     }
-    
-    output$code_output <- renderUI({
-      code_resultx<<-code_result()
-      #if (!is.null(code_result())) {
-      #  if (is.ggplot(code_result())) {
-      #    plotOutput("plot_result")
-      #  } else {
-      #    HTML(paste("<pre>", code_result(), "</pre>"))
-      #  }
-      #} else {
-      #  HTML("")
-      #}
-      if(is.ggplot(code_result())){
-        #div(style = "overflow-x: auto;overflow-y: auto;", plotOutput("plot_result",width="100%",height = heightx2()))
-        plotOutput("plot_result",width="100%",height = heightx2())
-      }else if((is.data.frame(code_result())|is.matrix(code_result()))){
-        #div(style = "overflow-x: auto;overflow-y: auto;", dataTableOutput("data_result"))
-        dataTableOutput("data_result")
-      }else{
-        #div(style = "overflow-x: auto;overflow-y: auto;", HTML(paste("<pre>", code_result(), "</pre>")))
-        HTML(paste("<pre>", code_result(), "</pre>"))
-      }
+  })
+    observeEvent(input$wkmod_test_ai_connection, {
+      showModal(
+        modalDialog(
+          title = div(
+            style = "color:#1F4E5F;font-weight:700;",
+            icon("spinner"),
+            " Testing AI Connection..."
+          ),
+          div(
+            style = "font-size:15px;line-height:1.8;",
+            tags$p("WuKong is testing the selected AI backend and model with its default maximum context setting.")
+          ),
+          footer = NULL,
+          easyClose = FALSE
+        )
+      )
+      res <- wk_test_connection(input)
+      removeModal()
+      wk_show_test_modal(res)
     })
-    
-    output$plot_result <- renderPlot({
-      if (!is.null(code_result()) && is.ggplot(code_result())) {
-        code_result()
-      }
-    })
-    plot_resultout<-reactive({
-      if (!is.null(code_result()) && is.ggplot(code_result())) {
-        code_result()
-      }
-    })
-    output$data_result<-renderDataTable({
-      if (!is.null(code_result()) && (is.data.frame(code_result())|is.matrix(code_result()))) {
-        code_result()
-      }
-    })
-    data_resultout<-reactive({
-      if (!is.null(code_result()) && (is.data.frame(code_result())|is.matrix(code_result()))) {
-        code_result()
-      }
-    })
-    output$DivergingBarllmplotdl<-downloadHandler(
-      filename = function(){
-        if(is.ggplot(code_result())){
-          paste("Adjusted.by.LLM_RCS.plot",usertimenum,".pdf",sep="")
-        }else{
-          paste("Adjusted.by.LLM_RCS.table",usertimenum,".csv",sep="")
+
+    ## Free GPU memory when the user switches to another local model.
+    wk_prev_llm <- reactiveVal(NULL)
+    observeEvent(
+      list(input$wkmod_llm_backend, input$llmmodel,
+           input$wkmod_ollama_model_mode, input$wkmod_ollama_custom_model),
+      {
+        cur_backend <- wk_backend(input)
+        cur_model <- tryCatch(wk_selected_model(input), error = function(e) NULL)
+        prev <- wk_prev_llm()
+        if (!is.null(prev) && identical(prev$backend, "ollama") &&
+            !identical(prev$model, cur_model)) {
+          wk_unload_ollama(prev$model)
         }
-      },
-      content = function(file){
-        if(is.ggplot(code_result())){
-          pdf(file, width = widthx2()/96,height = heightx2()/96)
-          print(plot_resultout())
-          dev.off()
-        }else{
-          write.csv(data_resultout(),file)
-        }
+        wk_prev_llm(list(backend = cur_backend, model = cur_model))
       }
     )
-    
-  })
-  
+
+    output$code_output <- renderUI({
+      st <- wk_state()
+      if (is.null(st$message) || !nzchar(st$message)) return(NULL)
+      HTML(paste0("<pre style='white-space:pre-wrap; word-break:break-word; margin:0;'>",
+                  wk_html_escape(st$message), "</pre>"))
+    })
+
+    ## Step 6 can hold several figures and several tables: the model may return
+    ## a named list such as list(plot = , scores = , loadings = ).
+    output$wkmod_plot_ui <- renderUI({
+      st <- wk_state()
+      plots <- wk_result_plots(st)
+      if (!length(plots)) return(NULL)
+      hh <- suppressWarnings(as.numeric(input$heightx2))
+      if (is.na(hh) || hh < 150) hh <- 700
+      tagList(lapply(seq_along(plots), function(i) {
+        tagList(
+          wk_caption_ui(st, "plots", i),
+          plotOutput(paste0("wkmod_plot_", i), width = "100%", height = paste0(hh, "px"))
+        )
+      }))
+    })
+
+    local({
+      for (i in seq_len(wk_max_results())) {
+        local({
+          ii <- i
+          output[[paste0("wkmod_plot_", ii)]] <- renderPlot({
+            plots <- wk_result_plots(wk_state())
+            if (length(plots) >= ii) print(plots[[ii]])
+          })
+        })
+      }
+    })
+
+    output$wkmod_table_ui <- renderUI({
+      st <- wk_state()
+      tabs <- wk_result_tables(st)
+      if (!length(tabs)) return(NULL)
+      tagList(lapply(seq_along(tabs), function(i) {
+        tagList(
+          wk_caption_ui(st, "tables", i),
+          dataTableOutput(paste0("wkmod_table_", i))
+        )
+      }))
+    })
+
+    local({
+      for (i in seq_len(wk_max_results())) {
+        local({
+          ii <- i
+          output[[paste0("wkmod_table_", ii)]] <- renderDataTable({
+            tabs <- wk_result_tables(wk_state())
+            if (length(tabs) >= ii) {
+              datatable(as.data.frame(tabs[[ii]]), options = list(pageLength = 10, scrollX = TRUE))
+            }
+          })
+        })
+      }
+    })
+
+    output$wkmod_download_all <- downloadHandler(
+      filename = function() {
+        paste0("WuKong_LLM_results_", format(Sys.time(), "%Y%m%d_%H%M%S"), ".zip")
+      },
+      content = function(file) {
+        ww <- suppressWarnings(as.numeric(input$widthx2))
+        hh <- suppressWarnings(as.numeric(input$heightx2))
+        if (is.na(ww) || ww < 150) ww <- 768
+        if (is.na(hh) || hh < 150) hh <- 576
+        wk_export_bundle(
+          file = file,
+          state = wk_state(),
+          params = wk_collect_params(input),
+          llm = wk_llm_settings(input),
+          chat = isolate(chat_history()),
+          data_label = wk_data_label(input),
+          start_time = format(as.POSIXct(usertimenum, origin = "1970-01-01"), "%Y-%m-%d %H:%M:%S"),
+          module_label = "RCS module",
+          fig_width = ww / 96,
+          fig_height = hh / 96
+        )
+      }
+    )
 }
 shinyApp(ui = ui, server = server)
