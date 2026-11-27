@@ -302,7 +302,7 @@ ollama list
 
 Smaller models are suitable for lightweight conversation and simple code editing, while larger models usually provide stronger reasoning, code refinement, and workflow planning performance. Large local models may require substantial RAM, VRAM, and CPU/GPU resources.
 
-## Reproducible Environment (Recommended)
+## Reproducible Environment
 
 The environment used in the publication is pinned in `renv.lock`: R 4.5.2 and 438 R packages
 (386 CRAN, 43 Bioconductor 3.21, and 9 GitHub-only packages fixed at specific commit hashes). Two
