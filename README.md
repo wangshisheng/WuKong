@@ -302,6 +302,46 @@ ollama list
 
 Smaller models are suitable for lightweight conversation and simple code editing, while larger models usually provide stronger reasoning, code refinement, and workflow planning performance. Large local models may require substantial RAM, VRAM, and CPU/GPU resources.
 
+## Reproducible Environment (Recommended)
+
+The environment used in the publication is pinned in `renv.lock`: R 4.5.2 and 438 R packages
+(386 CRAN, 43 Bioconductor 3.21, and 9 GitHub-only packages fixed at specific commit hashes). Two
+ways reproduce it exactly.
+
+**Option 1 — Docker (no R installation required)**
+
+```bash
+docker run -d --name wukong \
+  -p 3838:3838 -p 3839:3839 -p 3870-3879:3870-3879 \
+  ghcr.io/wangshisheng/wukong:1.5.1
+```
+
+Open `http://localhost:3838` for the main interface and `http://localhost:3839` for the launcher of
+the 74 analysis modules. All three port ranges are required: the RStudio-based *Run module* button
+is not available inside a container, so modules are opened from the launcher. To build the image
+from source instead, run `docker compose up -d --build`.
+
+**Option 2 — renv (native R)**
+
+```r
+install.packages("renv")
+renv::restore(lockfile = "renv.lock", prompt = FALSE)    # 438 packages, ~40-60 min on Linux
+install.packages(".", repos = NULL, type = "source")
+WuKong::WuKong_app()
+```
+
+Windows additionally requires Rtools45 (select "Add rtools to system PATH" during installation), and
+Linux requires the system libraries listed in `docs/INSTALL_UBUNTU.md`.
+
+Check that the installation matches the lockfile at any time:
+
+```bash
+Rscript docker/verify_renv_lock.R renv.lock     # expect: RESULT: PASS
+```
+
+The manual package list in the next section is an alternative for users who do not need the exact
+pinned versions.
+
 ## Required R Packages
 
 Before running WuKong, please install the required R packages.

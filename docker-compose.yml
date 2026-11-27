@@ -1,0 +1,56 @@
+# =============================================================================
+# docker-compose.yml —— 一条命令起 WuKong（Windows / macOS / Linux 通用）
+#
+#   docker compose up -d --build      # 首次：构建 + 启动
+#   docker compose up -d              # 之后：直接启动
+#   docker compose logs -f            # 看日志
+#   docker compose down               # 停止
+#
+# 起来之后：
+#   主界面      http://localhost:3838
+#   模块启动器  http://localhost:3839   ← 74 个模块在这里点开
+#
+# 中国大陆网络：在同目录新建 .env，写三行（等价于传 build-arg，只换下载地址）：
+#   BASE_IMAGE=docker.1ms.run/rocker/r-ver
+#   APT_MIRROR=mirrors.tuna.tsinghua.edu.cn
+#   CRAN_MIRROR=https://mirrors.tuna.tsinghua.edu.cn/CRAN
+#
+# 端口说明：3839 是启动器本身，3870-3879 是它按需拉起的模块实例。
+#           这一段必须一并映射，否则在启动器里点开模块后页面是空白。
+# =============================================================================
+services:
+  wukong:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        # 留空 = 用官方源。国内填 docker.1ms.run + 清华源，见文件头。
+        BASE_IMAGE: ${BASE_IMAGE:-rocker/r-ver}
+        R_VERSION: ${R_VERSION:-4.5.2}
+        APT_MIRROR: ${APT_MIRROR:-}
+        CRAN_MIRROR: ${CRAN_MIRROR:-}
+    image: ${WUKONG_IMAGE:-wukong:1.5.1}
+    container_name: wukong
+    ports:
+      - "3838:3838"              # 主界面
+      - "3839:3839"              # 模块启动器
+      - "3870-3879:3870-3879"    # 模块实例（最多同时 10 个）
+    environment:
+      WK_PORT_MAIN: "3838"
+      WK_PORT_LAUNCHER: "3839"
+      # 宿主机 Ollama。Linux 靠 extra_hosts 映射；Docker Desktop 原生支持。
+      OLLAMA_HOST: "http://host.docker.internal:11434"
+      TZ: "Asia/Shanghai"
+      # 云端 LLM：写进同目录 .env，这里只透传（没有就留空）
+      OPENAI_API_KEY: "${OPENAI_API_KEY:-}"
+      DEEPSEEK_API_KEY: "${DEEPSEEK_API_KEY:-}"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    shm_size: "2gb"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:3838/"]
+      interval: 30s
+      timeout: 5s
+      start_period: 90s
+      retries: 3

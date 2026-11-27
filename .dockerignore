@@ -1,0 +1,37 @@
+# =============================================================================
+# .dockerignore —— 构建上下文里不需要的东西
+#
+# 注意：这里**不能**排除 docker/ 和 vendor/，因为 Dockerfile 里有
+# `COPY docker/` 和 `COPY vendor/`，.dockerignore 对它们同样生效。
+# =============================================================================
+
+# renv 项目基建（.Rprofile + renv/ 只服务于原生 R 路线；
+# 镜像里的包由 restore_with_vendor.R 装，不需要这两项进构建上下文）
+.Rprofile
+renv/
+
+# 版本控制与编辑器
+.git
+.gitignore
+.Rproj.user
+.Rhistory
+.RData
+.Ruserdata
+
+# 文档与说明（容器里用不到，别白白占 17MB）
+docs/
+UserManual.pdf
+README.md
+
+# 构建相关文件本身（镜像里已有对应内容）
+Dockerfile
+docker-compose.yml
+.dockerignore
+.gitattributes
+
+# 其它（注意 !vendor/** 必须放在 *.tar.gz 之后，
+# 否则 vendor/ 里 9 个 GitHub 包的 tarball 会被一起排除，restore 会失败）
+*.log
+*.tar.gz
+!vendor/**
+dist/

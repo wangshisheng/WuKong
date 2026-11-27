@@ -1,0 +1,44 @@
+# =============================================================================
+# .gitattributes —— 强制换行符，保证 Windows clone 后容器仍能启动
+#
+# 为什么必须有这个文件：
+#   Windows 上 git 默认 core.autocrlf=true，会把 .sh 脚本的 LF 转成 CRLF。
+#   而 Linux 容器里执行 `#!/usr/bin/env bash\r` 会报
+#     bash: $'\r': command not found
+#   或者  exec format error: "entrypoint.sh": stat entrypoint.sh: no such file or directory
+#   这是 Windows 用户跑 Docker 最常见的失败原因之一。
+#
+#   在这里把 .sh / Dockerfile / .R 一律钉成 LF，Windows 上 clone 也不会被改坏。
+#   若你的仓库已有 .gitattributes，把这些行**追加**进去即可，不要覆盖原有的。
+# =============================================================================
+
+# 默认：文本文件由 git 自动识别，统一用 LF
+* text=auto eol=lf
+
+# 必须 LF 的（容器里直接执行 / 解析）
+*.sh            text eol=lf
+Dockerfile      text eol=lf
+*.R             text eol=lf
+*.Rmd           text eol=lf
+*.yml           text eol=lf
+*.yaml          text eol=lf
+.gitattributes  text eol=lf
+.dockerignore   text eol=lf
+
+# Windows 批处理必须 CRLF
+*.bat           text eol=crlf
+*.cmd           text eol=crlf
+*.ps1           text eol=crlf
+
+# 二进制：不要做任何转换，也不要尝试 diff
+*.rdata  binary
+*.RData  binary
+*.rds    binary
+*.tab    binary
+*.gz     binary
+*.tar    binary
+*.zip    binary
+*.png    binary
+*.jpg    binary
+*.jpeg   binary
+*.pdf    binary
